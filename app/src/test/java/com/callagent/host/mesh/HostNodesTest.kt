@@ -8,6 +8,12 @@ import com.callagent.host.data.SessionStore
 import com.callagent.host.data.clientDatabaseName
 import com.callagent.host.data.databaseName
 import com.callagent.host.data.sameProfile
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +49,7 @@ class HostNodesTest {
 
     @After
     fun tearDown() {
+        TestAndroidKeyStoreBacking.lookupFailure = null
         clearPreferences()
         TestAndroidKeyStoreBacking.keys.clear()
         Security.removeProvider("AndroidKeyStore")
@@ -101,6 +108,92 @@ class HostNodesTest {
     }
 
     @Test
+    fun aLostOrUnreadablePairingIsToldApartFromAWorkingOne() {
+        val node = HostNodes.register(app, "key-vps", vps, "install-1")
+        assertEquals(HostNodes.PairingState.PRESENT, HostNodes.pairingState(app, node))
+
+        SessionStore.forgetDecryptedForTest()
+        TestAndroidKeyStoreBacking.lookupFailure = { java.security.KeyStoreException("busy") }
+        try {
+            assertEquals(HostNodes.PairingState.UNREADABLE, HostNodes.pairingState(app, node))
+            assertNull("an unreadable active store is not recovered over", HostNodes.recoverActive(app))
+            assertNull("nor switched over", HostNodes.activate(app, "key-vps"))
+        } finally {
+            TestAndroidKeyStoreBacking.lookupFailure = null
+        }
+        assertEquals("nothing was lost", HostNodes.PairingState.PRESENT, HostNodes.pairingState(app, node))
+
+        HostNodes.inactiveStore(app, "key-vps").clear()
+        assertEquals(HostNodes.PairingState.MISSING, HostNodes.pairingState(app, node))
+        assertEquals(node, HostNodes.nodeNeedingPairing(app, "https://VPS.example.test/"))
+        assertNull(HostNodes.nodeNeedingPairing(app, home.apiBaseUrl))
+    }
+
+    @Test
+    fun aLostNodeIsPairedAgainInPlace() {
+        MockWebServer().use { server ->
+            server.dispatcher = pairingServer("install-1")
+            server.start()
+            val url = server.url("/v1").toString().trimEnd('/')
+            val lost = HostNodes.register(app, "key-vps", vps.copy(apiBaseUrl = url), "install-1")
+            HostNodes.inactiveStore(app, "key-vps").clear()
+            val before = HostNodes.nodes(app)
+
+            val repaired = HostNodes.repair(app, "key-vps", "code-1", "Fold")
+
+            assertEquals("same key, place and data scope", lost.copy(sessionInstanceId = repaired.sessionInstanceId), repaired)
+            assertNotEquals(lost.sessionInstanceId, repaired.sessionInstanceId)
+            assertEquals(before.map { it.key }, HostNodes.nodes(app).map { it.key })
+            val stored = HostNodes.inactiveStore(app, "key-vps").read()!!
+            assertEquals(repaired.sessionInstanceId, stored.sessionInstanceId)
+            assertEquals("access-new", stored.accessToken)
+            assertTrue(stored.sameProfile(SessionStore(app).read()!!))
+            assertEquals(lost.nodeScope, stored.nodeScope)
+            assertEquals(HostNodes.PairingState.PRESENT, HostNodes.pairingState(app, repaired))
+            assertEquals("the repaired node can be switched to", repaired.sessionInstanceId,
+                HostNodes.activate(app, "key-vps")?.sessionInstanceId)
+            assertFalse("no scratch store is left behind",
+                java.io.File(app.applicationInfo.dataDir, "shared_prefs").list().orEmpty().any { it.contains("repair-") })
+        }
+    }
+
+    @Test
+    fun aServerWithAnotherGatewayCannotRepairTheNode() {
+        MockWebServer().use { server ->
+            server.dispatcher = pairingServer("install-other")
+            server.start()
+            val url = server.url("/v1").toString().trimEnd('/')
+            val lost = HostNodes.register(app, "key-vps", vps.copy(apiBaseUrl = url), "install-1")
+            HostNodes.inactiveStore(app, "key-vps").clear()
+
+            val failure = runCatching { HostNodes.repair(app, "key-vps", "code-1", "Fold") }.exceptionOrNull()
+            assertTrue(failure is NodeSetupFailure)
+            assertEquals("the node is unchanged", lost, HostNodes.nodes(app)[1])
+            assertNull(HostNodes.inactiveStore(app, "key-vps").read())
+        }
+    }
+
+    @Test
+    fun aWorkingNodeIsNotRepaired() {
+        HostNodes.register(app, "key-vps", vps, "install-1")
+        val failure = runCatching { HostNodes.repair(app, "key-vps", "code-1", "Fold") }.exceptionOrNull()
+        assertTrue(failure is NodeSetupFailure)
+    }
+
+    private fun pairingServer(installId: String) = object : Dispatcher() {
+        override fun dispatch(request: RecordedRequest): MockResponse = when {
+            request.path == "/v1/pairings/claim" -> MockResponse().setBody(JSONObject()
+                .put("owner_id", "owner-vps").put("device_id", "device-new").put("role", "client")
+                .put("access_token", "access-new").put("access_expires_at", "2099-01-01T00:00:00Z")
+                .put("refresh_token", "refresh-new").put("refresh_expires_at", "2099-01-02T00:00:00Z").toString())
+            request.path == "/v1/gateways" -> MockResponse().setBody(JSONObject().put("items", JSONArray()
+                .put(JSONObject().put("gateway_id", "gw").put("install_id", installId).put("online", true))).toString())
+            request.path == "/v1/auth/revoke" -> MockResponse().setResponseCode(204)
+            else -> MockResponse().setResponseCode(404)
+        }
+    }
+
+    @Test
     fun reorderAcceptsOnlyAPermutation() {
         HostNodes.register(app, "key-vps", vps, "install-1")
         val keys = HostNodes.nodes(app).map { it.key }
@@ -131,7 +224,8 @@ class HostNodesTest {
     }
 
     private fun clearPreferences() {
-        listOf("host-session", "host-nodes", "host-node-key-vps").forEach {
+        SessionStore.forgetDecryptedForTest()
+        listOf("host-session", "host-nodes", "host-node-key-vps", "session-keystore").forEach {
             app.getSharedPreferences(it, 0).edit().clear().commit()
         }
         app.getSharedPreferences("host-nodes", 0).all.clear()

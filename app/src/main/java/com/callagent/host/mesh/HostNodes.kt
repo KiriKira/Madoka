@@ -6,6 +6,7 @@ import com.callagent.host.data.ApiClient
 import com.callagent.host.data.ApiFailure
 import com.callagent.host.data.HostSession
 import com.callagent.host.data.HostSyncEngine
+import com.callagent.host.data.SessionRead
 import com.callagent.host.data.SessionStore
 import com.callagent.host.data.databaseName
 import com.callagent.host.data.sameSessionInstance
@@ -43,7 +44,7 @@ object HostNodes {
     const val MESH_EXTENSION = "mesh"
     private const val PREFS = "host-nodes"
     private const val KEY_REGISTRY = "registry_v1"
-    internal const val NODE_PREFS_PREFIX = "host-node-"
+    internal const val NODE_PREFS_PREFIX = SessionStore.NODE_PREFS_PREFIX
     private val registryLock = Any()
 
     internal data class Registry(
@@ -75,6 +76,29 @@ object HostNodes {
     fun sessionFor(context: Context, node: HostNode): HostSession? =
         runCatching { storeFor(context, node).read() }.getOrNull()
             ?.takeIf { it.sessionInstanceId == node.sessionInstanceId }
+
+    /** Whether this phone still holds [node]'s pairing, from local state only. */
+    enum class PairingState {
+        PRESENT,
+        /** The pairing is gone (revoked, expired or damaged): it must be paired again. */
+        MISSING,
+        /** The pairing is stored but Keystore cannot open it right now; nothing is lost yet. */
+        UNREADABLE
+    }
+
+    fun pairingState(context: Context, node: HostNode): PairingState {
+        val main = runCatching { SessionStore(context).readState() }.getOrElse { SessionRead.Unreadable(it.javaClass.simpleName) }
+        if (main.session?.sessionInstanceId == node.sessionInstanceId) return PairingState.PRESENT
+        val own = runCatching { SessionStore(context, NODE_PREFS_PREFIX + node.key).readState() }
+            .getOrElse { SessionRead.Unreadable(it.javaClass.simpleName) }
+        return when {
+            own.session?.sessionInstanceId == node.sessionInstanceId -> PairingState.PRESENT
+            own is SessionRead.Unreadable -> PairingState.UNREADABLE
+            // The node may be the active one, whose session the main store holds.
+            main is SessionRead.Unreadable -> PairingState.UNREADABLE
+            else -> PairingState.MISSING
+        }
+    }
 
     fun reorder(context: Context, orderedKeys: List<String>): Boolean = synchronized(registryLock) {
         val current = registry(context)
@@ -143,7 +167,89 @@ object HostNodes {
     }
 
     /**
-     * The old phone's install ID on a server, waiting a bounded time for it:
+     * The listed node for [serverUrl] whose pairing this phone no longer holds
+     * (or cannot open), so a join link or code for it re-pairs it in place.
+     */
+    fun nodeNeedingPairing(context: Context, serverUrl: String): HostNode? {
+        val url = normalize(serverUrl)
+        return nodes(context).firstOrNull { normalize(it.apiBaseUrl) == url }
+            ?.takeIf { pairingState(context, it) != PairingState.PRESENT }
+    }
+
+    /**
+     * Pair an existing node again with a new one-time code, keeping its place
+     * in the list, its key and its data scope, so nothing has to be removed
+     * and added back. Allowed only when the node's pairing is missing or
+     * unreadable; the server must still show the same Homura (install ID).
+     * Blocking; run off the main thread, and follow with [catchUpSilently].
+     */
+    fun repair(
+        context: Context,
+        key: String,
+        pairingCode: String,
+        deviceName: String,
+        onWaiting: () -> Unit = {}
+    ): HostNode {
+        val app = context.applicationContext
+        val registry = registry(app)
+        val node = registry.nodes.firstOrNull { it.key == key } ?: throw NodeSetupFailure("这个节点已不在列表中")
+        if (pairingState(app, node) == PairingState.PRESENT) throw NodeSetupFailure("这个节点的配对正常，无需重新配对")
+        // With the main store unreadable this node may be the active one, whose old
+        // session would stay behind there; wait until it can be read.
+        if (SessionStore(app).readState() is SessionRead.Unreadable &&
+            SessionStore(app, NODE_PREFS_PREFIX + key).readState() == SessionRead.Absent) {
+            throw NodeSetupFailure("当前正在使用的配对暂时无法读取，请稍后再试")
+        }
+        val installId = registry.installId ?: throw NodeSetupFailure("节点列表没有记录 Homura 的身份，请移除后重新添加该节点")
+        // The profile's database is named by the pairings that still work.
+        val profile = registry.nodes.asSequence().filter { it.key != key }.mapNotNull { sessionFor(app, it) }
+            .firstOrNull { it.profileId != null && it.profileId == registry.profileId }
+            ?: throw NodeSetupFailure("请先确保至少一个其他节点可用，再重新配对这个节点")
+
+        // Paired into a scratch store first: a failed attempt leaves the node untouched.
+        val scratchName = NODE_PREFS_PREFIX + REPAIR_PREFIX + UUID.randomUUID()
+        val scratch = SessionStore(app, scratchName)
+        scratch.clear()
+        try {
+            val paired = ApiClient(node.apiBaseUrl, scratch).pair(pairingCode, deviceName)
+            try {
+                val seen = awaitInstallId(installIds(ApiClient(paired.apiBaseUrl, scratch)), expected = installId, onWaiting)
+                if (seen == null) throw NodeSetupFailure("Homura 还没有加入这个服务器。请确认 Homura 在该节点上在线后再试")
+                if (seen != installId) throw NodeSetupFailure("这个服务器上是另一台 SIM 网关，不能用于该节点")
+            } catch (failure: Exception) {
+                runCatching { ApiClient(paired.apiBaseUrl, scratch).revoke() }
+                throw failure
+            }
+            val repaired = synchronized(registryLock) {
+                val current = registry(app)
+                val listed = current.nodes.firstOrNull { it.key == key }
+                    ?: throw NodeSetupFailure("这个节点在重新配对期间被移除了")
+                val updated = listed.copy(sessionInstanceId = paired.sessionInstanceId)
+                SessionStore.exclusive {
+                    SessionStore(app, NODE_PREFS_PREFIX + key).replace(paired.copy(
+                        profileId = profile.profileId,
+                        profileDatabase = profile.profileDatabase,
+                        nodeScope = listed.nodeScope
+                    ))
+                }
+                val saved = save(app, current.copy(
+                    nodes = current.nodes.map { if (it.key == key) updated else it },
+                    // The old result described the lost pairing; probe afresh.
+                    health = current.health - key
+                ))
+                if (!saved) throw NodeSetupFailure("无法保存节点列表")
+                updated
+            }
+            com.callagent.host.data.HostRunLog.add("NODE", "node ${node.label} paired again in place")
+            return repaired
+        } finally {
+            runCatching { scratch.clear() }
+            runCatching { app.deleteSharedPreferences(scratchName) }
+        }
+    }
+
+    /**
+     * Homura's install ID on a server, waiting a bounded time for it:
      * a gateway that just joined reports it with its next heartbeat, so the
      * main phone scanning the same code a moment later must not give up at
      * once. Returns [expected] as soon as it appears, another phone's ID when
@@ -232,7 +338,10 @@ object HostNodes {
         val target = registry.nodes.firstOrNull { it.key == key } ?: return null
         val switched = SessionStore.exclusive {
             val main = SessionStore(app)
-            val active = runCatching { main.read() }.getOrNull()
+            val activeState = runCatching { main.readState() }.getOrElse { SessionRead.Unreadable(it.javaClass.simpleName) }
+            // An unreadable active session is still there: moving another over it would lose it.
+            if (activeState is SessionRead.Unreadable) return@exclusive null
+            val active = activeState.session
             if (active?.sessionInstanceId == target.sessionInstanceId) return@exclusive active
             val targetStore = SessionStore(app, NODE_PREFS_PREFIX + target.key)
             val targetSession = runCatching { targetStore.read() }.getOrNull()
@@ -256,7 +365,8 @@ object HostNodes {
      */
     fun recoverActive(context: Context): HostSession? {
         val app = context.applicationContext
-        if (runCatching { SessionStore(app).read() }.getOrNull() != null) return null
+        // Only an empty main store is recovered; an unreadable one may still open on the next read.
+        if (runCatching { SessionStore(app).readState() }.getOrNull() != SessionRead.Absent) return null
         val candidates = nodes(app).filter { node ->
             runCatching { SessionStore(app, NODE_PREFS_PREFIX + node.key).read() }.getOrNull()
                 ?.sessionInstanceId == node.sessionInstanceId
@@ -407,6 +517,8 @@ object HostNodes {
 
     internal fun hostLabel(url: String): String = runCatching { URI(url).host }.getOrNull() ?: url
 
+    /** Scratch stores of an in-place re-pair; never a node key (those are UUIDs). */
+    private const val REPAIR_PREFIX = "repair-"
     private const val CATCH_UP_BUDGET_MS = 55_000L
     private const val CATCH_UP_ROUNDS = 6
 }

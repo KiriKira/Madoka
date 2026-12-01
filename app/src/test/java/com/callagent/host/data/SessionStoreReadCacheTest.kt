@@ -57,7 +57,9 @@ class SessionStoreReadCacheTest {
         app.getSharedPreferences(name, 0).edit().putString("ciphertext", "AA==").commit()
         assertNull(SessionStore(app, name).read())
         assertNull(store.read())
-        assertTrue(app.getSharedPreferences(name, 0).all.isEmpty())
+        val left = app.getSharedPreferences(name, 0).all
+        assertFalse("damaged data is no longer offered as a session", left.containsKey("ciphertext"))
+        assertEquals("damaged data is moved aside, not destroyed", "AA==", left["quarantine_ciphertext"])
     }
 
     @Test fun SeparateNodeStoresCannotShareTheCachedIdentity() {
