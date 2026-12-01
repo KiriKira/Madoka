@@ -129,6 +129,12 @@ object HostNodes {
         val knownUrls = (existing.nodes.map { it.apiBaseUrl } + active.apiBaseUrl).map(::normalize)
         if (normalizedUrl in knownUrls) throw NodeSetupFailure("这个服务器已经在节点列表中")
         if (!supportsMesh(probe)) throw NodeSetupFailure("该服务器版本不支持多节点，请先升级服务器")
+        // The same server under another address (LAN and public) would be one server twice.
+        runCatching { probe.publicNodeId() }.getOrNull()?.let { newId ->
+            val known = (existing.nodes.map { it.apiBaseUrl to it.label } + (active.apiBaseUrl to hostLabel(active.apiBaseUrl))).distinctBy { normalize(it.first) }
+            known.firstOrNull { (url, _) -> runCatching { ApiClient(url, activeStore).publicNodeId() }.getOrNull() == newId }
+                ?.let { (_, label) -> throw NodeSetupFailure("这个服务器已经以另一个地址（$label）在节点列表中") }
+        }
         if (!supportsMesh(ApiClient(active.apiBaseUrl, activeStore))) {
             throw NodeSetupFailure("当前服务器版本不支持多节点，请先升级服务器")
         }
