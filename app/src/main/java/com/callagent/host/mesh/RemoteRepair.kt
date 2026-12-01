@@ -98,7 +98,7 @@ object RemoteRepair {
     internal fun failureText(failure: String, node: HostNode): String = when (failure) {
         "node_unknown" -> "Homura 的节点列表里没有 ${node.label}"
         "node_unreachable" -> "Homura 暂时连不上 ${node.label}"
-        "node_unsupported" -> "${node.label} 的服务器版本不支持远程重新配对，请升级 SoulGem，或用配对码手动重新配对"
+        "node_unsupported" -> "${node.label} 的服务器版本不支持远程重新配对，请升级该节点（SoulGem 或 GriefSeed），或用配对码手动重新配对"
         "node_refused" -> "${node.label} 拒绝了 Homura 的请求（Homura 在该节点上的配对可能也失效了）"
         "rate_limited" -> "${node.label} 上生成配对码过于频繁，请一小时后再试"
         else -> "远程重新配对失败（$failure）"

@@ -33,7 +33,7 @@ Homura 一侧见 [Homura 多节点](https://github.com/KiriKira/gsm2sip/blob/mai
 
 - **自动重新配对**（推荐，人不在家也能用）：本机经另一个仍可用的节点请 Homura 在该节点上生成配对码，
   配对码用本机的一次性密钥加密传回，中转节点看不到。需要 Homura 在线，且仍在该节点和另一个节点上，
-  服务器为支持 `node_pairing_v1` 的 SoulGem。
+  服务器为支持 `node_pairing_v1` 的 SoulGem 或 GriefSeed。
 - **输入配对码**：在该服务器上生成 client 配对码后输入；也可以用“添加节点”或扫描包含该服务器的加入链接。
 
 节点的位置、key 和历史记录保持不变，不需要先移除再添加。新配对登记推送后，服务器会撤销这台手机在该节点上
