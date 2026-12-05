@@ -2122,7 +2122,7 @@ class MainActivity : AppCompatActivity() {
                     .putExtra(CallActionActivity.EXTRA_CALL_ID, CallRuntime.currentSession?.callId ?: "pending")
                     .putExtra(CallActionActivity.EXTRA_PENDING_SIM, line.simId)
                     .putExtra(CallActionActivity.EXTRA_PENDING_NUMBER, number))
-            } else showToast("无法启动呼叫。")
+            } else showToast(CallRuntime.lastDialRefusal)
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
         else {

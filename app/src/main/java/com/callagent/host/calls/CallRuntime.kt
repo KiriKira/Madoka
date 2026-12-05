@@ -100,9 +100,18 @@ object CallRuntime {
         mappingRevision: Long,
         destination: String
     ): Boolean {
-        if (context.isFinishing || context.isDestroyed) return false
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
-        if (!coordinator.beginOutbound(simId, destination)) return false
+        if (context.isFinishing || context.isDestroyed) return refuseDial("screen closed", "无法启动呼叫。")
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return refuseDial("no microphone permission", "拨号需要麦克风权限。")
+        }
+        if (!coordinator.beginOutbound(simId, destination)) {
+            val busy = coordinator.current
+            return refuseDial(
+                "call=${busy?.callId?.take(8)} ${busy?.direction} ${busy?.phase} still live",
+                dialBlockedMessage(busy?.phase)
+            )
+        }
+        com.callagent.host.data.HostRunLog.add("CALL", "dial requested")
         statusText = "正在检查远程 SIM 和语音服务…"
         notifyChanged("pending")
         val accepted = HostCallService.startOutbound(
@@ -117,8 +126,47 @@ object CallRuntime {
             coordinator.failed("pending", "Could not start the call service")
             statusText = "Android 未允许启动通话服务。"
             notifyChanged("pending")
+            refuseDial("call service start refused", "Android 未允许启动通话服务。")
         }
         return accepted
+    }
+
+    /** Why the last startOutbound() returned false, for the dial screen's toast. */
+    @Volatile
+    var lastDialRefusal: String = "无法启动呼叫。"
+        private set
+
+    private fun refuseDial(reason: String, message: String): Boolean {
+        com.callagent.host.data.HostRunLog.add("CALL", "dial refused: $reason")
+        lastDialRefusal = message
+        return false
+    }
+
+    internal fun dialBlockedMessage(phase: CallPhase?): String = when (phase) {
+        CallPhase.AUTHORIZING_OUTBOUND -> "上一次拨号仍在准备中，请稍候或先挂断。"
+        CallPhase.DISCONNECTING -> "上一通电话仍在结束中，请稍候再拨。"
+        else -> "已有通话正在进行。"
+    }
+
+    /**
+     * The call service went away before it began this dial. Nothing reached
+     * the server, so end the local attempt instead of leaving its call screen
+     * waiting (and every later dial refused) with no error.
+     */
+    internal fun abandonUndeliveredOutbound(message: String) {
+        synchronized(coordinator) {
+            val pending = coordinator.current ?: return
+            if (pending.callId != "pending" || pending.direction != CallDirection.OUTGOING) return
+            val changed = when (pending.phase) {
+                CallPhase.AUTHORIZING_OUTBOUND -> coordinator.failed("pending", message)
+                // The user already hung up; its hangup was dropped with the dial.
+                CallPhase.DISCONNECTING -> coordinator.ended("pending")
+                else -> false
+            }
+            if (!changed) return
+            com.callagent.host.data.HostRunLog.add("CALL", "Undelivered dial abandoned from=${pending.phase}")
+            setStatus(if (pending.phase == CallPhase.DISCONNECTING) "通话已结束。" else message, "pending")
+        }
     }
 
     fun enableForegroundListening(activity: Activity): Boolean {
