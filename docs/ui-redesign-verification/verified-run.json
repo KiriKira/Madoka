@@ -1,18 +1,18 @@
 {
   "schema_version": 1,
   "overall": "pass",
-  "generated_at_utc": "2026-12-05T09:36:32Z",
-  "source_commit": "b316bb729ff486d670d176e9a9becdbad33a77df",
+  "generated_at_utc": "2026-12-05T12:27:21Z",
+  "source_commit": "21843cc491aec9fe949164a0e8ba27f848e6491d",
   "repository": "KiriKira/Madoka",
-  "run_id": "47503922154",
+  "run_id": "47518592935",
   "artifact": {
-    "id": "15926800113",
-    "digest": "sha256:f0e5664e1333a651612e52ef9409480542588b5224140545e8bd3edbdba6e005"
+    "id": "15932547424",
+    "digest": "sha256:3e2b6cd839a612bea8aa2577c8f16e8cade97f6061ecd3f131bac964e58165fa"
   },
   "apk": {
     "filename": "app-debug.apk",
-    "sha256": "d4635c119b325022457346783f2343d0f0adf71afbaa7f8201ac7369567516bf",
-    "size_bytes": 22532512
+    "sha256": "047f1bdecf5980ada1cdf15c3521b3fe432f0b3be5d289d3e7914de977fbf745",
+    "size_bytes": 22548896
   },
   "results": {
     "unpaired": {
@@ -29,22 +29,22 @@
   "result_files": [
     {
       "path": "results.json",
-      "sha256": "4ca37f4eb93615fea6db164fbf7dc3fba050f718184fecf472124e27cf19ffdd",
+      "sha256": "f8218313e35baf9dc1a36d52e21d4b14048938f544fa018ca289be4d31d8d94e",
       "size_bytes": 9383
     },
     {
       "path": "screenshot_manifest.json",
-      "sha256": "fdcbab4cb90c5630246ab94753b74c947c34961701491f3d3faec01c918578be",
-      "size_bytes": 20173
+      "sha256": "1806104abe28175ded24b39dfaf634da7a0b416163411e2c6b5a805036f63e5b",
+      "size_bytes": 19940
     },
     {
       "path": "paired-fixture/results.json",
-      "sha256": "1d9e3459ec4907717327cff9a5f2f045fea9effae47222a52e8d534dbfecd28b",
+      "sha256": "c27f2f74f3ee5e683b87ee6231b05609bd402a5a1d2bb53c454741e2b67dcfc6",
       "size_bytes": 18791
     },
     {
       "path": "paired-fixture/fixture_manifest.json",
-      "sha256": "6824f71ca1bf0391a607fada938245cab731184ca7aa8df5278dbd623e2b87fa",
+      "sha256": "06ed6591119b784074c1ff1384a02daa9ba39fc6d6a3b5cc12f398416a2105ff",
       "size_bytes": 15922
     }
   ],
@@ -56,8 +56,8 @@
       "path": "images/host_navigation_initial.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 105802,
-      "sha256": "e29b3200fd1966a33ed2c10cdae272b0cec92f2a94d4f9937f2e8be6e9b9e266"
+      "size_bytes": 103970,
+      "sha256": "8798479d51fbbba6ced8659ba4c45f27350340c11ef3956e7c3bba4f3bdff46e"
     },
     {
       "category": "电话与拨号",
@@ -66,8 +66,8 @@
       "path": "images/host_call_history.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 104129,
-      "sha256": "6128b7fabc2c5ebd6a2f753181f08b5c10cb00ef73b167e0024894186132bc6d"
+      "size_bytes": 103213,
+      "sha256": "b90d4f3887cf7d2d31cece3ea2ecbd6e1296d890dd1c97604cc1a590628086b1"
     },
     {
       "category": "电话与拨号",
@@ -76,8 +76,8 @@
       "path": "images/host_dialpad.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 142156,
-      "sha256": "628af77cc02c22de727b4c2680a38a542ef8906b3d876639a1610df6b1efac6a"
+      "size_bytes": 141145,
+      "sha256": "b41c6232ffa8af2959c1240da997d67c8d1cfb94980f9a4c5f1b4d7efde6b12d"
     },
     {
       "category": "短信",
@@ -86,8 +86,8 @@
       "path": "images/host_sms_thread_list.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 106378,
-      "sha256": "0c40ac9d5222c74f634f4861a4f6e8829734f71e95edde1eff6552a3583c58d3"
+      "size_bytes": 105211,
+      "sha256": "73df21b80c08bfa07017aac041fea62d0ed9d016541027ba25b77f0a3046e1fb"
     },
     {
       "category": "设置",
@@ -96,8 +96,8 @@
       "path": "images/host_settings_tab.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 164756,
-      "sha256": "86e1be6d7869c2e47a8c84de72b08f907951e9c6fa72029ebd10874da16f0ce2"
+      "size_bytes": 163603,
+      "sha256": "cef78b3343baea0bf3a9210c1b52b3d3e7f40ffcdce3c00ee7493404708fbb53"
     },
     {
       "category": "设置",
@@ -106,8 +106,8 @@
       "path": "images/host_settings_backup_entry.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 185519,
-      "sha256": "a5e0cd8ed58154e2226306b66954020a6270268a6b367bdd0bb29548075e2717"
+      "size_bytes": 184519,
+      "sha256": "40f3252576d5158fd59820f61588eb6b3514c846e4346c7798bfc59cca05ff4a"
     },
     {
       "category": "窗口适配",
@@ -116,8 +116,8 @@
       "path": "images/folded_ui.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 171268,
-      "sha256": "74688201d0e470018a0bc62c6515434cd82ee399d2090b0fccdb40185f7a9047"
+      "size_bytes": 169375,
+      "sha256": "3e911e59b4be1e68ed28e9dd0c8546ecda589d772dc078cc313610ca1515ec45"
     },
     {
       "category": "窗口适配",
@@ -126,8 +126,8 @@
       "path": "images/unfolded_ui.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 179994,
-      "sha256": "42a5f3b02054eda2ac9a3bbf8d6d4ff04c0473e76d8fe7fd29df8ca0b7088759"
+      "size_bytes": 178836,
+      "sha256": "d3cfc8dedc0b94984f32ccd293900d8bae10521ac7f2b5d8927310882de34895"
     },
     {
       "category": "窗口适配",
@@ -136,8 +136,8 @@
       "path": "images/hole_cutout_enabled.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 170126,
-      "sha256": "041b44b7d53a1d2b216aab944df7b16d02a2c7edfc8993a6f04079f75774fb44"
+      "size_bytes": 166986,
+      "sha256": "e9e41f3a23aff8f5627b69b1d96b27bcc0056bbf29aca49671f14d89dfcfe772"
     },
     {
       "category": "短信备份",
@@ -146,8 +146,8 @@
       "path": "images/main-backup-entry-host.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 179803,
-      "sha256": "8c43ad1e0138c725bb730a1026d04100629fabdb7f862588b95b35de25036830"
+      "size_bytes": 177114,
+      "sha256": "1e1b2fbc1cfd339dd4978f3ac409caf051758f41d28178bf963dcd8e0d70ab51"
     },
     {
       "category": "短信备份",
@@ -156,8 +156,8 @@
       "path": "images/backup-overview.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 239506,
-      "sha256": "b0bcacdaa3716dcfd975b6935483f65a80739c698c84c1cdf8666ef1c2d9595f"
+      "size_bytes": 235969,
+      "sha256": "d7a8e09a5dc6b200c74563cff131f55920ec859d93847bb1da8d4c828f89764a"
     },
     {
       "category": "短信备份",
@@ -166,8 +166,8 @@
       "path": "images/backup-rotation-landscape.png",
       "width": 2208,
       "height": 1768,
-      "size_bytes": 235613,
-      "sha256": "e41a80e0c0bb21bfec3310456570088365b773f724660097a64927515a6cd895"
+      "size_bytes": 233352,
+      "sha256": "9855afc6c36e93cc705231743084f605065ed0aefbe7371008cf4eca564620fa"
     },
     {
       "category": "短信备份",
@@ -176,8 +176,8 @@
       "path": "images/backup-rotation-portrait.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 240646,
-      "sha256": "c6778788010d0fcdf1e1934affe9517fcec73a84970bc4940bbee29d81fdd46e"
+      "size_bytes": 237151,
+      "sha256": "1415dd97d377f8e779421a1f1aa54727d6ea29b3f43f5583c4aecdfa0cb1d3c7"
     },
     {
       "category": "短信备份",
@@ -186,8 +186,8 @@
       "path": "images/backup-folded.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 251931,
-      "sha256": "7dfc58cd0e1111e2cefee29e72274c6178bd7db63b99d73eed3cdcb8411fd644"
+      "size_bytes": 249045,
+      "sha256": "e8161adc2212cbb9c39ee560217d28f7d1046c1af7e042181d4cd69d8a0f9b73"
     },
     {
       "category": "短信备份",
@@ -196,8 +196,8 @@
       "path": "images/backup-unfolded.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 240646,
-      "sha256": "c6778788010d0fcdf1e1934affe9517fcec73a84970bc4940bbee29d81fdd46e"
+      "size_bytes": 237151,
+      "sha256": "1415dd97d377f8e779421a1f1aa54727d6ea29b3f43f5583c4aecdfa0cb1d3c7"
     },
     {
       "category": "短信备份",
@@ -206,8 +206,8 @@
       "path": "images/backup-cutout.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 240646,
-      "sha256": "c6778788010d0fcdf1e1934affe9517fcec73a84970bc4940bbee29d81fdd46e"
+      "size_bytes": 237151,
+      "sha256": "1415dd97d377f8e779421a1f1aa54727d6ea29b3f43f5583c4aecdfa0cb1d3c7"
     },
     {
       "category": "短信备份",
@@ -216,8 +216,8 @@
       "path": "images/backup-import-preview.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 261486,
-      "sha256": "a7075cf909aab990b2e03f9c6ee4681ae15de7951a42487466410fecae33a08f"
+      "size_bytes": 259106,
+      "sha256": "2791f375f224cbbdf8c845ce54ba6e7f1c6e38b8cb528119f3fa11cce098f468"
     },
     {
       "category": "短信备份",
@@ -226,8 +226,8 @@
       "path": "images/backup-imported-history.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 281804,
-      "sha256": "723392c2af29454ef7e3ed81fd5f972ffd268c6a3fe5b6c4c4cad4573b10c354"
+      "size_bytes": 277561,
+      "sha256": "8c6c22c4134c1ba6d1ad52603538670d4b03ec4a87e2a43ff88a9e5f71f3e7b5"
     },
     {
       "category": "配对数据界面",
@@ -236,8 +236,8 @@
       "path": "images/paired-fixture/paired_three_tabs.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 146201,
-      "sha256": "93086ce08fdac7926ac49cc58267aa5e99efea5932dfe0ab4026184a468e519d"
+      "size_bytes": 145649,
+      "sha256": "afc086c6098cf0b3a753f374ec8fd2ba617cf2a3111225e589133745d2e04954"
     },
     {
       "category": "配对数据界面",
@@ -246,8 +246,8 @@
       "path": "images/paired-fixture/paired_call_history.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 139175,
-      "sha256": "f69247e01e0956f8e5661e59f17b6deb29fe16af5b33af093dc963fa29d791e0"
+      "size_bytes": 138530,
+      "sha256": "fa8b4b122146da936ec5ea5cd9962e7cc429e549b99f2ae5f3f6c5200c202eee"
     },
     {
       "category": "配对数据界面",
@@ -256,8 +256,8 @@
       "path": "images/paired-fixture/paired_dialpad_from_history.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 153252,
-      "sha256": "b8aca2596fd0a97b90a253294f9fec9cf36f028dc55bdca4192c15387b5a52d0"
+      "size_bytes": 152484,
+      "sha256": "7e60d5552c156252a54c902a4758ef0a3a3e7eb42ab61cc75a56dd1bec8bcd74"
     },
     {
       "category": "配对数据界面",
@@ -266,8 +266,8 @@
       "path": "images/paired-fixture/paired_dialpad.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 153252,
-      "sha256": "b8aca2596fd0a97b90a253294f9fec9cf36f028dc55bdca4192c15387b5a52d0"
+      "size_bytes": 152484,
+      "sha256": "7e60d5552c156252a54c902a4758ef0a3a3e7eb42ab61cc75a56dd1bec8bcd74"
     },
     {
       "category": "配对数据界面",
@@ -276,8 +276,8 @@
       "path": "images/paired-fixture/paired_sms_threads.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 183507,
-      "sha256": "3690a0388942efa5b80f49fb7b6d6fbbb1ac65eac14a54b7549380cd1a7a918c"
+      "size_bytes": 183019,
+      "sha256": "2e19ebddc0d6ef29d62d98999e12c5802d05393b3a631ab4d321b17534980ddc"
     },
     {
       "category": "配对数据界面",
@@ -286,8 +286,8 @@
       "path": "images/paired-fixture/paired_sms_threads_folded.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 168867,
-      "sha256": "70bfc1993ab195904281b46beebeb9380404f50afed657cc4d85f8a4e19b184c"
+      "size_bytes": 168535,
+      "sha256": "3b8e6bd5a000782fa41f046f64b4f90eec63890e08b5d75fb826b96a85b2828a"
     },
     {
       "category": "配对数据界面",
@@ -296,8 +296,8 @@
       "path": "images/paired-fixture/paired_sms_threads_unfolded.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 183507,
-      "sha256": "3690a0388942efa5b80f49fb7b6d6fbbb1ac65eac14a54b7549380cd1a7a918c"
+      "size_bytes": 183019,
+      "sha256": "2e19ebddc0d6ef29d62d98999e12c5802d05393b3a631ab4d321b17534980ddc"
     },
     {
       "category": "配对数据界面",
@@ -306,8 +306,8 @@
       "path": "images/paired-fixture/paired_sms_conversation.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 78896,
-      "sha256": "7d7c8e57925c5d7c834a33b999176a7d92284396b45729cb95927de379b7f586"
+      "size_bytes": 78564,
+      "sha256": "580d5c5d478ade4bacae9379b5088fd2cef3ab526ee4f48e13739f0cb6b4c83f"
     },
     {
       "category": "配对数据界面",
@@ -316,8 +316,8 @@
       "path": "images/paired-fixture/paired_new_message.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 81363,
-      "sha256": "f36196595bb79b2d5a693a5f854e8be312c8878691cf696101ac94328fdbf447"
+      "size_bytes": 80881,
+      "sha256": "c6cee6f05debfa3b15bd78a16b83e84113c576468e0b108c6729c753816e4983"
     },
     {
       "category": "配对数据界面",
@@ -326,8 +326,8 @@
       "path": "images/paired-fixture/paired_new_message_sim_b.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 82373,
-      "sha256": "0d6f922aa1b057f4bc273e6ab49ccd5644a7f96f47f73b127b48083f83e0b516"
+      "size_bytes": 81456,
+      "sha256": "937d92b38de76d588d47fa8270ef91e8882399b6c5dbf390113c869ed76de4e7"
     },
     {
       "category": "配对数据界面",
@@ -336,8 +336,8 @@
       "path": "images/paired-fixture/paired_new_message_landscape.png",
       "width": 2208,
       "height": 1768,
-      "size_bytes": 167389,
-      "sha256": "5b020c39844f2d6af5aa79048a0e5352a83edcec3e355577d740d4136228449e"
+      "size_bytes": 166757,
+      "sha256": "c55030a987cbabaeec5c62c406dc06c4007fe4b6e8e26d11d27d0d7b6c19b412"
     },
     {
       "category": "配对数据界面",
@@ -346,8 +346,8 @@
       "path": "images/paired-fixture/paired_new_message_folded.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 165834,
-      "sha256": "a13dac45eccdb9a0ac469d4fd7c4c79e569615d8cae6370a077fdf163dd97c2b"
+      "size_bytes": 168689,
+      "sha256": "b7c45e3719bf7981f7bdf3774f51f47bc2caaf5047a241d2c0e1354c473d5013"
     },
     {
       "category": "配对数据界面",
@@ -356,8 +356,8 @@
       "path": "images/paired-fixture/paired_new_message_unfolded.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 164668,
-      "sha256": "bc86c1d7da35d42ca6eba9756af6c553f42e913d605bda20f5c5aea83311a1ce"
+      "size_bytes": 164052,
+      "sha256": "97fe40bca763defc640a1cfe65c6d7ef32c6e76f56593dae1304ece6dc9dd2bf"
     },
     {
       "category": "配对数据界面",
@@ -366,8 +366,8 @@
       "path": "images/paired-fixture/paired_settings.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 151945,
-      "sha256": "c319976190c207608e3433db31803c86f73227e207c2e203bc09a577dfe481f1"
+      "size_bytes": 151304,
+      "sha256": "b9c7cc0c33b48a1466f7215ca7c31bf5126014221b6bbc90f4ee8f3e6496a812"
     },
     {
       "category": "配对数据界面",
@@ -376,8 +376,8 @@
       "path": "images/paired-fixture/paired_settings_backup.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 226620,
-      "sha256": "784c8c0a9fe46ca99c8a9fcd8634548c48d6f6df58f78fe82188512daf59f0e5"
+      "size_bytes": 225743,
+      "sha256": "111706663f8a7f192d6c113ef41539366d7bdd6f8af1781075e396cc2f0a9fca"
     },
     {
       "category": "合成通话界面",
@@ -386,8 +386,8 @@
       "path": "images/paired-fixture/call-synthetic-dialing.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 53362,
-      "sha256": "4e4fbacd00b5c5e2eb131f628670b41a58faf48595e003336394d1429a08e7e0"
+      "size_bytes": 52564,
+      "sha256": "78efd3437bb58fb15d1bf9f88ccd278d4723f5f83b0b5ed69bab9d8e267890b4"
     },
     {
       "category": "合成通话界面",
@@ -396,8 +396,8 @@
       "path": "images/paired-fixture/call-synthetic-active.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 68359,
-      "sha256": "d4243527fb89fab75fabfaef2236459d758c4c0fab178f9226680c376168327b"
+      "size_bytes": 67627,
+      "sha256": "b674d5fa9b354725113e29ee9113522beff3c20ca1488588fcf5845d3303d464"
     },
     {
       "category": "合成通话界面",
@@ -406,8 +406,8 @@
       "path": "images/paired-fixture/call-synthetic-keypad.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 103396,
-      "sha256": "d4b0e01176ebb716cae0d0b601f19f2de41cd7413196f33b4432a0e6d5d10372"
+      "size_bytes": 102680,
+      "sha256": "9687813cfc8de3f5d0813c205b15b3aad2da97f9dd92936ec9d79e4607488968"
     },
     {
       "category": "合成通话界面",
@@ -416,8 +416,8 @@
       "path": "images/paired-fixture/call-synthetic-incoming.png",
       "width": 1768,
       "height": 2208,
-      "size_bytes": 65587,
-      "sha256": "e262898378be530959efa12e25d61e2c73668a5255d7c6fbc232f0c73281e990"
+      "size_bytes": 64852,
+      "sha256": "0baefe9a33cd7b51ba1d795a5ec03644c56b4806c86555948decb9b57e3da451"
     }
   ]
 }
