@@ -15,7 +15,9 @@ data class RemoteCall(
     val expiresAt: String?,
     val answeredAt: String? = null,
     val endedAt: String? = null,
-    val reason: String? = null
+    val reason: String? = null,
+    /** When the call's ringing or dial window ends, on this phone's clock (see CallClock). */
+    val localExpiresAtMillis: Long? = null
 ) {
     val terminal: Boolean get() = state == "ended"
     override fun toString(): String = "RemoteCall(callId=$callId, state=$state)"

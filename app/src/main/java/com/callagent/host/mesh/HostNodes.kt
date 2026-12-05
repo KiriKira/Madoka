@@ -325,12 +325,16 @@ object HostNodes {
         val node = nodes(app).firstOrNull { it.key == key } ?: return
         if (activeNode(app)?.key == key) throw NodeSetupFailure("这是正在使用的节点，请先切换到其他节点")
         val store = SessionStore(app, NODE_PREFS_PREFIX + key)
+        // The relay list names a node by this device's id there (RelayNodeSources).
+        val relayId = runCatching { store.read()?.deviceId }.getOrNull()?.let { "node-$it" }
         runCatching { ApiClient(node.apiBaseUrl, store).revoke() }
         runCatching { store.clear() }
         synchronized(registryLock) {
             val current = registry(app)
             save(app, current.copy(nodes = current.nodes.filterNot { it.key == key }, health = current.health - key))
         }
+        // Its TURN entry was saved apart from the node; without this it stayed listed for good.
+        relayId?.let { id -> runCatching { com.callagent.rtcmedia.RelayRepository.forgetNode(app, id) } }
     }
 
     /**

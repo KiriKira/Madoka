@@ -23,7 +23,6 @@ import com.callagent.host.data.SessionNeedsPairing
 import com.callagent.host.data.SessionStore
 import com.callagent.host.data.SimLine
 import com.callagent.host.data.sameSessionInstance
-import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -470,24 +469,44 @@ class HostCallService : android.app.Service() {
     }
 
     private fun beginOutbound(gatewayId: String, simId: String, simLabel: String, revision: Long, destination: String) {
+        val log = { step: String -> com.callagent.host.data.HostRunLog.add("CALL", "dial: $step") }
         try {
+            log("begin")
             val session = requireClientSession()
             val api = apiForCurrentSession()
             prepareCallControl(api)
+            log("call control ready")
             verifyOutboundLine(api, gatewayId, simId, revision)
+            log("gateway and SIM verified")
             // This phone mints the call_id, so in a mesh profile the old phone's
             // call ledger can refuse a second dial of the same call that reached
             // it through another server node.
             val id = UUID.randomUUID().toString()
+            val requestedAt = System.currentTimeMillis()
             val granted = rtcControl(api).create(id, gatewayId, simId, revision, destination)
             val intent = OutboundAuthorization(id, id, destination, granted.getString("expires_at"))
+            val remaining = CallClock.remainingOf(granted)
+            log("authorized call=${id.take(8)} remaining=${remaining?.let { "${it}ms" } ?: "-"} after ${System.currentTimeMillis() - requestedAt}ms")
+            CallClock.skewMillis(remaining, intent.expiresAt, requestedAt)?.takeIf { kotlin.math.abs(it) >= CLOCK_SKEW_LOG_MS }?.let {
+                log("phone clock ${if (it > 0) "ahead of" else "behind"} node by ~${kotlin.math.abs(it) / 1000}s")
+            }
             if (sessionStore.read()?.sessionInstanceId != session.sessionInstanceId) {
                 runCatching { cancelAuthorization(api, intent.intentId) }
                 throw SessionChanged()
             }
-            val expiresAt = parseEpochMillis(intent.expiresAt) ?: throw IllegalStateException("Call authorization had no valid expiry")
+            val expiresAt = CallClock.localExpiry(remaining, intent.expiresAt, requestedAt)
+                ?: throw IllegalStateException("Call authorization had no valid expiry")
             if (!CallRuntime.coordinator.outboundAuthorized(intent.callId, expiresAt, System.currentTimeMillis())) {
                 runCatching { cancelAuthorization(api, intent.intentId) }
+                val pending = CallRuntime.currentSessionForService()
+                if (pending?.callId == "pending" && pending.phase == CallPhase.AUTHORIZING_OUTBOUND) {
+                    // Still waiting on this grant, so it was refused for its expiry.
+                    // Returning quietly here left the call screen waiting for good.
+                    log("authorization already expired on arrival")
+                    failPendingOutbound(OUTBOUND_GRANT_EXPIRED)
+                } else {
+                    log("authorization cancelled: ${pending?.phase ?: "no call"}")
+                }
                 return
             }
             pendingCallIntentId = intent.intentId
@@ -507,8 +526,10 @@ class HostCallService : android.app.Service() {
                 runCatching { cancelAuthorization(api, intent.intentId) }
                 throw SessionChanged()
             }
+            log("starting call engine")
             startEngine()
         } catch (failure: Exception) {
+            log("failed: ${failure.javaClass.simpleName}${(failure as? ApiFailure)?.code?.let { " $it" }.orEmpty()}")
             failPendingOutbound(readinessFailure(failure))
         }
     }
@@ -708,7 +729,7 @@ class HostCallService : android.app.Service() {
                     state = authority.state,
                     simId = authority.simId,
                     remoteNumber = authority.from,
-                    expiresAtEpochMillis = parseEpochMillis(authority.expiresAt) ?: 0L
+                    expiresAtEpochMillis = authority.localExpiresAtMillis ?: 0L
                 ),
                 nowEpochMillis = System.currentTimeMillis()
             )
@@ -766,7 +787,7 @@ class HostCallService : android.app.Service() {
     private fun authorityStillRinging(api: ApiClient, call: RemoteCall): Boolean {
         if (call.direction !in INCOMING_DIRECTIONS) return false
         if (call.state !in setOf("pending_wakeup", "ringing", "connecting")) return false
-        val expiresAt = parseEpochMillis(call.expiresAt) ?: return false
+        val expiresAt = call.localExpiresAtMillis ?: return false
         if (expiresAt <= System.currentTimeMillis()) return false
         val (_, lines) = api.listSims(call.gatewayId)
         val line = lines.firstOrNull { it.simId == call.simId } ?: return false
@@ -1286,8 +1307,6 @@ class HostCallService : android.app.Service() {
         else -> failure.message?.takeIf { it in SAFE_READINESS_MESSAGES } ?: "通话服务暂不可用，请刷新服务器状态后重试。"
     }
 
-    private fun parseEpochMillis(value: String?): Long? = runCatching { Instant.parse(value).toEpochMilli() }.getOrNull()
-
     private fun stopIfIdle() {
         if (CallRuntime.currentSessionForService()?.phase?.isInProgress() == true || foregroundListening) return
         val generation = listeningGeneration.get()
@@ -1340,6 +1359,8 @@ class HostCallService : android.app.Service() {
         private const val NATIVE_ENGINE_UNAVAILABLE = "此安装中没有可用的 WebRTC 原生引擎。"
         private val INCOMING_DIRECTIONS = setOf("incoming", "inbound")
         private val OUTGOING_DIRECTIONS = setOf("outgoing", "outbound")
+        private const val OUTBOUND_GRANT_EXPIRED = "呼叫授权到达时已过期，请重新拨号。"
+        private const val CLOCK_SKEW_LOG_MS = 5_000L
         private val SAFE_READINESS_MESSAGES = setOf(
             "远程网关不可用。", "远程网关当前离线。", "所选远程 SIM 已不存在，请刷新并重新选择。",
             "远程 SIM 映射已变化或未确认，请刷新并重新选择。", SERVER_WITHOUT_RTC, NATIVE_ENGINE_UNAVAILABLE,
