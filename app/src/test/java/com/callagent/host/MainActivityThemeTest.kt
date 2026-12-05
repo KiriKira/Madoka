@@ -520,6 +520,8 @@ class MainActivityThemeTest {
 
 internal object TestAndroidKeyStoreBacking {
     val keys = ConcurrentHashMap<String, Key>()
+    /** When set, each key lookup throws what it returns, as a busy Keystore does. */
+    @Volatile var lookupFailure: (() -> Exception)? = null
 }
 
 internal class RobolectricAndroidKeyStoreProvider : Provider(
@@ -532,7 +534,10 @@ internal class RobolectricAndroidKeyStoreProvider : Provider(
 }
 
 public class RobolectricAndroidKeyStoreSpi : KeyStoreSpi() {
-    override fun engineGetKey(alias: String, password: CharArray?): Key? = TestAndroidKeyStoreBacking.keys[alias]
+    override fun engineGetKey(alias: String, password: CharArray?): Key? {
+        TestAndroidKeyStoreBacking.lookupFailure?.let { throw it() }
+        return TestAndroidKeyStoreBacking.keys[alias]
+    }
     override fun engineGetCertificateChain(alias: String): Array<Certificate>? = null
     override fun engineGetCertificate(alias: String): Certificate? = null
     override fun engineGetCreationDate(alias: String): Date? = null

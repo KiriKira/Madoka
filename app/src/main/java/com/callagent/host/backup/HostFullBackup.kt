@@ -3,6 +3,7 @@ package com.callagent.host.backup
 import android.content.Context
 import com.callagent.backup.FullBackupActivity
 import com.callagent.backup.FullBackupProfile
+import com.callagent.host.data.SessionRead
 import com.callagent.host.data.SessionStore
 import com.callagent.host.mesh.HostNodes
 import org.json.JSONObject
@@ -32,7 +33,12 @@ internal object HostFullBackupProfile : FullBackupProfile {
 
     override fun exportSecrets(context: Context): Map<String, JSONObject> =
         sessionStoreNames(context).mapNotNull { name ->
-            runCatching { SessionStore(context, name).read() }.getOrNull()?.let { name to SessionStore.encode(it) }
+            when (val state = SessionStore(context, name).readState()) {
+                is SessionRead.Present -> name to SessionStore.encode(state.session)
+                // Left out, a restore of this backup would drop that pairing for good.
+                is SessionRead.Unreadable -> throw java.io.IOException("有一个服务器配对暂时无法读取（系统密钥库未就绪），请稍后再备份")
+                SessionRead.Absent -> null
+            }
         }.toMap()
 
     override fun importSecrets(context: Context, secrets: Map<String, JSONObject>) {

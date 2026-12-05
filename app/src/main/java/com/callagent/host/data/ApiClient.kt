@@ -274,6 +274,25 @@ class ApiClient(
     /** Public protocol extensions of this server; also a cheap reachability probe. */
     fun capabilities(): Set<String> = serverCapabilities().extensions
 
+    /**
+     * The server's stable identity (`node_id` in its public capabilities), the
+     * same under every address it is reached at; null for a server without one.
+     */
+    fun publicNodeId(): String? =
+        request("GET", "/capabilities", body = null, token = null, idempotencyKey = null)
+            .optString("node_id").lowercase().takeIf { it.isNotBlank() }
+
+    /** Ask the gateway, through this node, for a client pairing code on another node (node_pairing_v1). */
+    fun createNodePairingRequest(gatewayId: String, targetUrl: String, targetNodeId: String?, clientKey: String): String {
+        val body = JSONObject().put("gateway_id", gatewayId).put("target_url", targetUrl).put("client_key", clientKey)
+        targetNodeId?.let { body.put("target_node_id", it) }
+        return authenticatedRequest("POST", "/node-pairing-requests", body).getString("request_id")
+    }
+
+    /** The state of a request made with [createNodePairingRequest]: status, and sealed_code or failure. */
+    fun nodePairingRequest(requestId: String): JSONObject =
+        authenticatedRequest("GET", "/node-pairing-requests/$requestId")
+
     fun serverCapabilities(): ServerCapabilities {
         val json = request("GET", "/capabilities", body = null, token = null, idempotencyKey = null)
         val items = json.optJSONArray("extensions") ?: JSONArray()

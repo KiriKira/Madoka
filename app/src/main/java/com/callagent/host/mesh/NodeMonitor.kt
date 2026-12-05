@@ -81,14 +81,15 @@ object NodeMonitor {
             val nodes = HostNodes.nodes(app)
             val installId = HostNodes.installId(app)
             val previous = HostNodes.health(app)
-            val usable = nodes.filter { HostNodes.sessionFor(app, it) != null }.map { it.key }.toSet()
+            val pairing = nodes.associate { it.key to HostNodes.pairingState(app, it) }
+            val usable = pairing.filterValues { it == HostNodes.PairingState.PRESENT }.keys
             val active = HostNodes.activeNode(app)?.key
             // Ordinary nodes remain parallel. Explicit cold standbys wait for the active
             // result; a failed primary activates them in this same evaluation round.
             val cold=nodes.filter { node -> !force && node.key!=active && previous[active]?.healthy==true &&
                 com.callagent.rtcmedia.NodeControlSocket.supports(node.apiBaseUrl,"cold_standby_v1") && previous[node.key]?.healthy==true }.map{it.key}.toSet()
             fun submit(node:HostNode)=probeWorkers.submit<NodeObservation> {
-                if(node.key !in usable) NodeObservation(false,false,null,issue="需要重新配对")
+                if(node.key !in usable) NodeObservation(false,false,null,issue=pairingIssue(pairing[node.key]))
                 else {
                     val first=com.callagent.host.data.StandbyDiagnostics.withCause("node_probe"){probe(app,node,installId)}
                     if(node.key==active && !NodeSelectionPolicy.healthy(first)){
@@ -100,7 +101,9 @@ object NodeMonitor {
             // Failing non-active nodes rest between probes (see NodeSelectionPolicy.resting);
             // a forced evaluation (network change) and a failing active node probe them.
             val wall=System.currentTimeMillis()
-            val resting=if(force)emptySet() else nodes.filter{ it.key!=active && it.key !in cold &&
+            // A node without a usable pairing costs no network to check: always refresh it,
+            // so an unreadable pairing that opens again is picked up on the next round.
+            val resting=if(force)emptySet() else nodes.filter{ it.key!=active && it.key !in cold && it.key in usable &&
                 NodeSelectionPolicy.resting(previous[it.key],wall) }.map{it.key}.toSet()
             val probes=nodes.filter{it.key !in cold && it.key !in resting}.associate{it.key to submit(it)}.toMutableMap()
             val observations=probes.mapValues{it.value.get()}.toMutableMap()
@@ -300,6 +303,12 @@ object NodeMonitor {
             NodeObservation(reachable = false, gatewayOnline = false, rttMillis = null)
         }
     }
+
+    const val ISSUE_NEEDS_PAIRING = "需要重新配对"
+    const val ISSUE_UNREADABLE = "本机凭据暂时无法读取，正在重试"
+
+    private fun pairingIssue(state: HostNodes.PairingState?): String =
+        if (state == HostNodes.PairingState.UNREADABLE) ISSUE_UNREADABLE else ISSUE_NEEDS_PAIRING
 
     private fun callInProgress(): Boolean =
         CallRuntime.currentSession?.phase?.let { it != CallPhase.IDLE && it != CallPhase.ENDED && it != CallPhase.FAILED } == true

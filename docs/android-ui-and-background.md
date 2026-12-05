@@ -8,7 +8,7 @@
 
 窗口使用 edge-to-edge 布局，并同时避开系统栏、显示 cutout 与键盘 IME。合拢、展开、旋转及窗口尺寸变化时重新计算安全区和页面内容，摄像头 cutout 与折痕区域不覆盖可点按控件。窗口变化时保留输入、焦点和滚动位置；短信收件人与正文写入所选 SIM 的本地草稿。未完成的配对表单由 ViewModel 保留在配置变更期间，进程恢复只保存服务器地址和设备名，配对码只留在内存中且不写入 Bundle 或磁盘；配对请求也由该 ViewModel 持有，因此折叠屏重建 Activity 时不会取消请求或重复提交。通话会话继续由现有通话 runtime/service 持有，不依赖 Activity 是否重建。
 
-构建使用 compileSdk 35、AGP 8.7.2、Kotlin 2.1.20、Gradle 8.9；minSdk 26、targetSdk 34。升级编译 SDK 用于满足新组件依赖，不把旧手机按型号排除。Compose 并非采用 Material 3 的必要条件；当前在现有 Views 上实现该设计体系。
+构建使用 compileSdk 35、AGP 8.7.2、Kotlin 2.1.20、Gradle 8.9；minSdk 26、targetSdk 34。升级编译 SDK 用于满足新组件依赖，不按型号排除较旧的设备。Compose 并非采用 Material 3 的必要条件；当前在现有 Views 上实现该设计体系。
 
 ## 后台同步与操作入口
 

@@ -14,6 +14,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.SimpleItemAnimator
 import com.callagent.host.mesh.HostNode
+import com.callagent.host.mesh.NodeMonitor
 import com.callagent.host.mesh.NodeHealth
 import com.callagent.host.push.NodePushStatus
 import com.callagent.host.push.PushProbe
@@ -64,12 +65,21 @@ object NodeRowPresenter {
                 active = active,
                 healthy = state?.takeIf { it.checkedAt > 0L }?.healthy,
                 removable = !active,
-                // Line three: only how this node's pushes travel, once known.
-                quality = probes[node.key]?.let { pushPath(it, now ?: android.os.SystemClock.elapsedRealtime()) }
+                // Line three: only how this node's pushes travel, once known. Without a
+                // pairing this phone cannot receive or test the node's pushes at all.
+                quality = probes[node.key]?.takeUnless { pairingLost(state) }
+                    ?.let { pushPath(it, now ?: android.os.SystemClock.elapsedRealtime()) }
             )
         }
 
     private fun quality(state: NodeHealth): String = if (state.callReady) "可通话" else "仅短信"
+
+    /**
+     * The node's last result came from local state alone (no pairing to probe
+     * with), so nothing about Homura, calls or push on that node is known.
+     */
+    fun pairingLost(state: NodeHealth?): Boolean =
+        state?.issue == NodeMonitor.ISSUE_NEEDS_PAIRING || state?.issue == NodeMonitor.ISSUE_UNREADABLE
 
     /** Node to Kyubey, then Kyubey to this phone; null while nothing is known. */
     fun pushPath(probe: PushProbe.NodeProbe, now: Long): String? {
@@ -143,6 +153,15 @@ object NodeRowPresenter {
     ): List<Pair<String, String>> = buildList {
         add("地址" to node.apiBaseUrl)
         add("角色" to if (active) "正在使用" else "备用")
+        if (pairingLost(state)) {
+            // Homura, calls and push were not probed: show what is known, not defaults.
+            add("状态" to state!!.issue!!)
+            add("说明" to if (state.issue == NodeMonitor.ISSUE_UNREADABLE)
+                "该节点的配对仍保存在本机，但系统密钥库暂时打不开它；恢复后会自动继续使用。若长时间不恢复，可在此重新配对该节点。"
+            else "本机已没有该节点的有效配对，因此无法向它探测 Homura、通话或推送状态。可在此用新的配对码重新配对，不必移除节点。")
+            add("检测时间" to "${((now - state.checkedAt) / 1000).coerceAtLeast(0)} 秒前")
+            return@buildList
+        }
         push?.let { add("推送" to pushDetail(it, now)) }
         probe?.let { pushPath(it, elapsedNow ?: android.os.SystemClock.elapsedRealtime()) }?.let { add("推送通道" to it) }
         if (state == null || state.checkedAt == 0L) {

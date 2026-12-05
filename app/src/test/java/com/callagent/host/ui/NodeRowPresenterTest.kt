@@ -2,6 +2,7 @@ package com.callagent.host.ui
 
 import com.callagent.host.mesh.HostNode
 import com.callagent.host.mesh.NodeHealth
+import com.callagent.host.mesh.NodeMonitor
 import com.callagent.host.push.NodePushStatus
 import com.callagent.host.push.NodePushStatus.Kind
 import com.callagent.host.push.PushProbe
@@ -50,6 +51,27 @@ class NodeRowPresenterTest {
         assertNull(details["最近结果"])
         assertTrue(details.getValue("通话").startsWith("可通话"))
         assertEquals("尚未检测", NodeRowPresenter.details(nodes[0], null, false, 0).toMap()["状态"])
+    }
+
+    @Test
+    fun aLostPairingShowsOnlyWhatIsKnown() {
+        val health = NodeHealth(consecutiveFailures = 3, checkedAt = 10_000, issue = NodeMonitor.ISSUE_NEEDS_PAIRING)
+        val probe = PushProbe.NodeProbe(supported = true, relayOk = true, testLost = true)
+        val row = NodeRowPresenter.rows(nodes, mapOf("b" to health), activeKey = "a", probes = mapOf("b" to probe), now = 20_000)[1]
+        assertEquals("备用 · 需要重新配对", row.detail)
+        assertNull("no push path is claimed for a node without a pairing", row.quality)
+
+        val details = NodeRowPresenter.details(nodes[1], health, active = false, now = 25_000,
+            push = NodePushStatus(Kind.PENDING), probe = probe, elapsedNow = 20_000).toMap()
+        assertEquals("需要重新配对", details["状态"])
+        assertNull("Homura was not probed", details["Homura"])
+        assertNull("calls were not probed", details["通话"])
+        assertNull(details["推送"])
+        assertNull(details["推送通道"])
+        assertTrue(details.getValue("说明").contains("不必移除节点"))
+
+        val unreadable = health.copy(issue = NodeMonitor.ISSUE_UNREADABLE)
+        assertTrue(NodeRowPresenter.details(nodes[1], unreadable, false, 25_000).toMap().getValue("说明").contains("自动继续使用"))
     }
 
     @Test

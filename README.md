@@ -32,14 +32,14 @@
 | 组件 | 角色 | 说明 |
 | --- | --- | --- |
 | **Madoka**（本仓库） | 主力手机端 | 装在你随身携带的手机上，用来打电话、看短信 |
-| [Homura](https://github.com/KiriKira/Homura) | SIM 网关端 | 装在插有 SIM 卡的备用机上，负责接管蜂窝通信 |
+| [Homura](https://github.com/KiriKira/Homura) | SIM 网关端 | 装在插有 SIM 卡的 SIM 网关手机上，负责接管蜂窝通信 |
 | [SoulGem](https://github.com/KiriKira/SoulGem) | 自建服务端 | Go + PostgreSQL 中枢，负责配对、消息同步与通话信令 |
 | [GriefSeed](https://github.com/KiriKira/GriefSeed) | 无服务器节点 | 跑在 Cloudflare Workers 上的单人节点，附带 TURN 中继 |
 | [Kyubey](https://github.com/KiriKira/Kyubey) | 推送唤醒中继 | 无状态 FCM 中继，让服务端无需 Firebase 密钥也能唤醒主机 |
 
 ## 🚀 快速上手
 
-1. **准备服务端与网关：** 先部署 [SoulGem](https://github.com/KiriKira/SoulGem)（或 [GriefSeed](https://github.com/KiriKira/GriefSeed)），并在备用机上配对好 [Homura](https://github.com/KiriKira/Homura)。
+1. **准备服务端与网关：** 先部署 [SoulGem](https://github.com/KiriKira/SoulGem)（或 [GriefSeed](https://github.com/KiriKira/GriefSeed)），并在 SIM 网关手机上配对好 [Homura](https://github.com/KiriKira/Homura)。
 2. **安装并配对：** 从 [Releases](https://github.com/KiriKira/Madoka/releases) 下载 APK 安装，打开「设置」，填入服务器地址和 `client` 角色的一次性配对码（局域网或 Tailscale 内网可直接用 `http://`）。
 3. **开始使用：** 配对后自动开启后台同步与来电监听；麦克风权限仅在真正拨打或接听时才会申请。
 

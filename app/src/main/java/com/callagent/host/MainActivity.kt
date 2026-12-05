@@ -533,12 +533,15 @@ class MainActivity : AppCompatActivity() {
             val lines = entries.map { entry ->
                 val label = HostNodes.hostLabel(entry.serverUrl)
                 mainHandler.post { progress.setMessage("正在连接 $label 并验证…") }
+                // A listed node whose pairing was lost is paired again in place.
+                val lost = HostNodes.nodeNeedingPairing(app, entry.serverUrl)
                 runCatching {
-                    HostNodes.add(app, entry.serverUrl, entry.pairingCode, deviceName,
-                        onWaiting = { mainHandler.post { progress.setMessage("正在等待 Homura 加入 $label（最多约 45 秒）…") } })
+                    val waiting = { mainHandler.post { progress.setMessage("正在等待 Homura 加入 $label（最多约 45 秒）…") }; Unit }
+                    if (lost != null) HostNodes.repair(app, lost.key, entry.pairingCode, deviceName, onWaiting = waiting)
+                    else HostNodes.add(app, entry.serverUrl, entry.pairingCode, deviceName, onWaiting = waiting)
                 }
                     .fold(
-                        onSuccess = { node -> HostNodes.catchUpSilently(app, node); "$label：已加入" },
+                        onSuccess = { node -> HostNodes.catchUpSilently(app, node); if (lost != null) "$label：已重新配对" else "$label：已加入" },
                         onFailure = { failure -> failed++; "$label：未加入（${nodeFailureText(failure).trimEnd('。')}）" }
                     )
             }
@@ -1488,6 +1491,7 @@ class MainActivity : AppCompatActivity() {
             HostNodes.activeNode(this)?.key == key, System.currentTimeMillis(),
             com.callagent.host.push.PushRegistration.status(this, node.sessionInstanceId),
             com.callagent.host.push.PushProbe.probe(node.sessionInstanceId))
+        val lost = HostNodes.pairingState(this, node) != HostNodes.PairingState.PRESENT
         MaterialAlertDialogBuilder(this)
             .setTitle(node.label)
             .setMessage(details.joinToString("\n") { (label, value) -> "$label：$value" })
@@ -1497,7 +1501,102 @@ class MainActivity : AppCompatActivity() {
                 com.callagent.host.push.PushRegistration.retryNow(this)
                 com.callagent.host.push.PushProbe.checkNow(this)
             }
+            .apply { if (lost) setNegativeButton("重新配对") { _, _ -> chooseRepairNode(node.key) } }
             .show()
+    }
+
+    /** Homura can mint the code remotely; a code from the server stays the fallback. */
+    private fun chooseRepairNode(key: String) {
+        val node = HostNodes.nodes(this).firstOrNull { it.key == key } ?: return
+        MaterialAlertDialogBuilder(this)
+            .setTitle("重新配对 ${node.label}")
+            .setMessage("可以让 Homura 通过其他可用节点，自动在 ${node.label} 上生成配对码并完成配对，不需要接触 Homura 或登录服务器。" +
+                "Homura 需要在线，并且仍在 ${node.label} 和另一个节点上。\n\n也可以输入在服务器上生成的配对码。")
+            .setPositiveButton("自动重新配对") { _, _ -> remoteRepairNode(key) }
+            .setNeutralButton("输入配对码") { _, _ -> showRepairNodeDialog(key) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun remoteRepairNode(key: String) {
+        val node = HostNodes.nodes(this).firstOrNull { it.key == key } ?: return
+        val app = applicationContext
+        val deviceName = Build.MODEL.orEmpty().ifBlank { "Android host" }.take(100)
+        val progress = nodeProgressDialog("正在联系 Homura…", "重新配对 ${node.label}")
+        nodeExecutor.execute {
+            val result = runCatching {
+                com.callagent.host.mesh.RemoteRepair.repair(app, key, deviceName,
+                    onProgress = { message -> mainHandler.post { progress.setMessage(message) } })
+            }
+            result.getOrNull()?.let { repaired ->
+                nodeExecutor.execute { HostNodes.catchUpSilently(app, repaired) }
+                com.callagent.host.push.PushRegistration.sync(app, force = true)
+            }
+            mainHandler.post {
+                if (isDestroyed) return@post
+                runCatching { progress.dismiss() }
+                result.onSuccess { showToast("${node.label} 已重新配对"); probeNodes(force = true) }
+                    .onFailure { failure ->
+                        MaterialAlertDialogBuilder(this).setTitle("未能自动重新配对")
+                            .setMessage("${node.label}：${nodeFailureText(failure)}\n\n节点保持原样。")
+                            .setPositiveButton("知道了", null)
+                            .setNeutralButton("输入配对码") { _, _ -> showRepairNodeDialog(key) }
+                            .show()
+                    }
+                renderCurrentScreen()
+            }
+        }
+    }
+
+    /** Pair a listed node again with a new code, without removing it. */
+    private fun showRepairNodeDialog(key: String) {
+        val node = HostNodes.nodes(this).firstOrNull { it.key == key } ?: return
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val codeField = inputField("${node.label} 的一次性配对码", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        form.addView(body("在该服务器上为此手机生成一个新的 client 配对码，或直接扫描包含它的加入链接。节点的位置和历史记录保持不变。", selectable = false))
+        form.addView(codeField)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("重新配对 ${node.label}")
+            .setView(form)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("配对") { _, _ ->
+                val code = codeField.editText?.text?.toString()?.trim().orEmpty()
+                if (code.isBlank()) {
+                    showToast("请输入配对码。")
+                    return@setPositiveButton
+                }
+                repairNode(key, code)
+            }
+            .show()
+    }
+
+    private fun repairNode(key: String, code: String) {
+        val node = HostNodes.nodes(this).firstOrNull { it.key == key } ?: return
+        val app = applicationContext
+        val deviceName = Build.MODEL.orEmpty().ifBlank { "Android host" }.take(100)
+        val progress = nodeProgressDialog("正在重新配对 ${node.label} 并验证…", "重新配对 ${node.label}")
+        nodeExecutor.execute {
+            val result = runCatching {
+                HostNodes.repair(app, key, code, deviceName,
+                    onWaiting = { mainHandler.post { progress.setMessage("正在等待 Homura 出现在 ${node.label}（最多约 45 秒）…") } })
+            }
+            result.getOrNull()?.let { repaired ->
+                nodeExecutor.execute { HostNodes.catchUpSilently(app, repaired) }
+                com.callagent.host.push.PushRegistration.sync(app, force = true)
+            }
+            mainHandler.post {
+                if (isDestroyed) return@post
+                runCatching { progress.dismiss() }
+                result.onSuccess { showToast("${node.label} 已重新配对"); probeNodes(force = true) }
+                    .onFailure { failure ->
+                        showNodeResult("未能重新配对", "${node.label}：${nodeFailureText(failure)}\n\n节点保持原样，可以检查后重试。")
+                    }
+                renderCurrentScreen()
+            }
+        }
     }
 
     /** Asks nodes without a push registration again now; the list refreshes when they answer. */
@@ -1508,9 +1607,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Stays up while a node is verified; "后台继续" only hides it, the result still shows. */
-    private fun nodeProgressDialog(message: String): androidx.appcompat.app.AlertDialog =
+    private fun nodeProgressDialog(message: String, title: String = "添加服务器节点"): androidx.appcompat.app.AlertDialog =
         MaterialAlertDialogBuilder(this)
-            .setTitle("添加服务器节点")
+            .setTitle(title)
             .setMessage(message)
             .setCancelable(false)
             .setNegativeButton("后台继续", null)
@@ -1552,8 +1651,11 @@ class MainActivity : AppCompatActivity() {
                 val progress = nodeProgressDialog("正在连接 ${HostNodes.hostLabel(url)} 并验证…")
                 nodeExecutor.execute {
                     val result = runCatching {
-                        HostNodes.add(app, url, code, deviceName,
-                            onWaiting = { mainHandler.post { progress.setMessage("正在等待 Homura 加入这个服务器（最多约 45 秒）…") } })
+                        val waiting = { mainHandler.post { progress.setMessage("正在等待 Homura 加入这个服务器（最多约 45 秒）…") }; Unit }
+                        // The server is listed but its pairing was lost: pair it again in place.
+                        val lost = HostNodes.nodeNeedingPairing(app, url)
+                        if (lost != null) HostNodes.repair(app, lost.key, code, deviceName, onWaiting = waiting)
+                        else HostNodes.add(app, url, code, deviceName, onWaiting = waiting)
                     }
                     // History catch-up runs after the result is shown; it is silent and best-effort.
                     result.getOrNull()?.let { node ->
