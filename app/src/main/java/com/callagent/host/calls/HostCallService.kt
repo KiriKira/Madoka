@@ -69,6 +69,8 @@ class HostCallService : android.app.Service() {
     private val inboundEngineIds = mutableMapOf<String, String>()
     private val inboundExpiryCallbacks = ConcurrentHashMap<String, Runnable>()
     private var pendingAnswerCallId: String? = null
+    /** Dials this instance accepted whose beginOutbound has not started yet. */
+    private val queuedOutboundStarts = java.util.concurrent.atomic.AtomicInteger()
 
     val isForegroundListening: Boolean get() = foregroundListening
     /** Stopped itself to wait for a push: a new call must start a new service. */
@@ -102,7 +104,11 @@ class HostCallService : android.app.Service() {
                 if (gatewayId.isNullOrBlank() || simId.isNullOrBlank() || revision < 0L || destination.isNullOrBlank()) {
                     executeOnIo { failPendingOutbound("呼叫参数无效。") }
                 } else {
-                    executeOnIo { beginOutbound(gatewayId, simId, simLabel, revision, destination) }
+                    queuedOutboundStarts.incrementAndGet()
+                    executeOnIo {
+                        queuedOutboundStarts.decrementAndGet()
+                        beginOutbound(gatewayId, simId, simLabel, revision, destination)
+                    }
                 }
             }
             ACTION_LISTEN -> {
@@ -126,6 +132,11 @@ class HostCallService : android.app.Service() {
 
     override fun onDestroy() {
         destroying = true
+        // executeOnIo drops work once destroying, so a dial still queued here
+        // would never reach the server and its call screen would wait forever.
+        if (queuedOutboundStarts.getAndSet(0) > 0) {
+            CallRuntime.abandonUndeliveredOutbound("通话服务在拨号前被系统结束，请重新拨号。")
+        }
         ringback.stop()
         IncomingRinger.stop()
         ProximityScreenLock.release()
@@ -187,6 +198,12 @@ class HostCallService : android.app.Service() {
      */
     private fun stopUntilInvitedIfIdle() {
         val session = engineSession ?: return
+        // Read the fence before deciding. A dial that the user starts from
+        // here on is a newer start, so stopSelfResult() below refuses and
+        // its queued work still runs. Reading the id only after the
+        // teardown took that newer start in, stopped the service anyway, and
+        // the dial queued behind this was dropped without a word.
+        val fenceStartId = latestStartId
         if (!mayStopUntilInvited(
                 listening = foregroundListening && !destroying,
                 callWork = pendingCallWake.get() || CallRuntime.currentSessionForService()?.phase?.isInProgress() == true ||
@@ -202,8 +219,12 @@ class HostCallService : android.app.Service() {
         listeningRequested = false
         stopSignalingForeground()
         closeEngine()
-        // A start that arrived meanwhile keeps the service.
-        stopSelf(latestStartId)
+        // A start that arrived meanwhile keeps the service: whatever it asked
+        // for (a dial, an answer, a hangup) is queued behind this and runs.
+        if (!stopSelfResult(fenceStartId)) {
+            stoppingUntilInvited = false
+            com.callagent.host.data.HostRunLog.add("CALL", "Stop until push skipped: a newer start keeps the service")
+        }
     }
 
     internal fun setForegroundListening(enabled: Boolean) {
