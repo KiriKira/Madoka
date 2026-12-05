@@ -234,9 +234,12 @@ class ApiClient(
         return if(flags.optBoolean("ice_servers_v1"))rtcRequest("GET","/rtc/ice-servers",null) else null
     }
     fun rtcControlAvailable(): Boolean = serverCapabilities().rtcCallControl
-    fun rtcCall(callId: String): RemoteCall = parseCall(rtcRequest("GET", "/rtc/control/calls/${pathSegment(callId)}", null))
+    fun rtcCall(callId: String): RemoteCall {
+        val requestedAt = System.currentTimeMillis()
+        return parseCall(rtcRequest("GET", "/rtc/control/calls/${pathSegment(callId)}", null), requestedAt)
+    }
 
-    private fun parseCall(json: JSONObject) = RemoteCall(
+    private fun parseCall(json: JSONObject, requestedAt: Long = System.currentTimeMillis()) = RemoteCall(
         callId = json.getString("call_id"), gatewayId = json.getString("gateway_id"),
         clientId = json.optNullableString("client_id"), simId = json.getString("sim_id"),
         mappingRevision = json.getLong("mapping_revision"), direction = json.getString("direction"),
@@ -244,7 +247,10 @@ class ApiClient(
         from = json.optNullableString("from"), to = json.optNullableString("to"),
         createdAt = json.getString("created_at"), expiresAt = json.optNullableString("expires_at"),
         answeredAt = json.optNullableString("answered_at"),
-        endedAt = json.optNullableString("ended_at"), reason = json.optNullableString("reason")
+        endedAt = json.optNullableString("ended_at"), reason = json.optNullableString("reason"),
+        localExpiresAtMillis = com.callagent.host.calls.CallClock.localExpiry(
+            com.callagent.host.calls.CallClock.remainingOf(json), json.optNullableString("expires_at"), requestedAt
+        )
     )
 
     /** Whether this server posts wake-ups to push endpoints; only then is one registered there. */
