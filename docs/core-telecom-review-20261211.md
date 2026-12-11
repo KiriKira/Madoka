@@ -6,7 +6,7 @@
 
 | 问题 | 影响的构建 | 修改 | 新测试 |
 | --- | --- | --- | --- |
-| 初始化回放旧的媒体许可 | 所有构建，包括默认 legacy 和 release（默认后端已有保持） | `MediaIntent`（新）、`CloseableSlot.tryInstall`、`RtcAudioSession` | `rtcmedia` `MediaIntentTest`（4 项） |
+| 初始化回放旧的媒体许可 | 所有构建，包括默认 legacy 和 release（默认后端已有保持） | `MediaIntent`（新）、`CloseableSlot.tryInstall`、`RtcAudioSession` | `rtcmedia` `MediaIntentTest`（5 项） |
 | 系统静音观察失效后仍可能发送音频 | 仅 `-PcoreTelecom=true` | `CoreTelecomAdapter`、`TelecomDisconnect.kt` 中的 `observePlatform`、`CallRuntime.onTelecomMuteLost` | `CoreTelecomMuteLossTest`（7 项） |
 | 断开超时仍调用完成回调 | 仅 `-PcoreTelecom=true`；API 34+ 上实际可能出现（旧路径的 disconnect 同步且总返回成功） | `TelecomDisconnect.kt` 中的 `disconnectThenRelease`、`CoreTelecomAdapter.disconnect` | `TelecomDisconnectTest` 新增 4 项 |
 

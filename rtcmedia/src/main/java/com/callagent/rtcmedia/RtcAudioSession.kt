@@ -83,7 +83,7 @@ class RtcAudioSession(
     private var lastStats=0L
     private var lastPoll=0L
     private var generation=1
-    private val media=MediaIntent(peerSlot,NativePeer::mute,NativePeer::enableAudio)
+    private val media=MediaIntent(peerSlot::tryInstall,{ if(peerSlot.isClosed) null else peerSlot.get() },NativePeer::mute,NativePeer::enableAudio)
     private var everConnected=false
 
     companion object {
