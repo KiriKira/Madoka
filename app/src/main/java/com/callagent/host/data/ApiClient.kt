@@ -305,7 +305,7 @@ class ApiClient(
         return ServerCapabilities(json.optBoolean("rtc_call_control", false), json.optBoolean("push", false),
             (0 until items.length()).mapNotNull { items.optString(it).takeIf(String::isNotBlank) }.toSet())
             .also {
-                com.callagent.rtcmedia.NodeControlSocket.observed(apiRoot,it.extensions+setOf("ice_servers_v1","rtc_leg_wait_v1").filter(json::optBoolean))
+                com.callagent.rtcmedia.NodeControlSocket.observed(apiRoot,it.extensions+setOf("ice_servers_v1","rtc_leg_wait_v1","rtc_signal_batch_v1").filter(json::optBoolean))
                 ServerPushSignal.observed(apiRoot, it.push)
                 com.callagent.host.calls.RtcSleep.observed(apiRoot, json.optBoolean("rtc_sleep", false))
                 com.callagent.host.calls.ReceptionV2.observed(apiRoot, json.optBoolean("reception_v2", false))
