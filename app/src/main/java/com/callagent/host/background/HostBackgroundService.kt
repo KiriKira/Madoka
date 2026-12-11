@@ -447,7 +447,9 @@ class HostBackgroundService : Service() {
     /** Opens or closes the socket as [pushCovers] now says. */
     private fun reconcileWebSocket() {
         val session = runCatching { sessionStore.read() }.getOrNull()
-        if(session!=null && com.callagent.rtcmedia.NodeControlSocket.live(session.apiBaseUrl,session.accessToken)){
+        val covered = pushCovers(session)
+        if(session!=null && HostBackgroundPolicy.listenToControlSocket(
+                com.callagent.rtcmedia.NodeControlSocket.live(session.apiBaseUrl,session.accessToken), covered)){
             com.callagent.rtcmedia.NodeControlSocket.listen(session.apiBaseUrl,"madoka-background"){
                 if(isOptedInAndPaired()&&sessionStore.read()?.sameSessionInstance(session)==true){
                     CallRuntime.requestCallSyncFromWakeHint()
@@ -459,10 +461,10 @@ class HostBackgroundService : Service() {
             CallRuntime.wakeChannelLive=true;setConnection("Live updates connected");return
         }
         // The active node has no live control socket (another node is active,
-        // or it dropped): stop holding the previous one open as a wake channel,
-        // so an unused standby node's socket closes when idle.
+        // or it dropped), or push covers it: stop holding the socket open as a
+        // wake channel, so it closes when idle instead of pinging every 25 s.
         com.callagent.rtcmedia.NodeControlSocket.unlisten("madoka-background")
-        if (pushCovers(session)) {
+        if (covered) {
             if (socket != null) {
                 com.callagent.host.data.StandbyDiagnostics.event("wss_push_covers")
                 closeWebSocket()

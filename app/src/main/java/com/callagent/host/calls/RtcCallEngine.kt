@@ -20,9 +20,13 @@ internal class RtcCallEngine(
     private val sessionIsCurrent: () -> Boolean = { true },
     private val listeningEnabled: () -> Boolean = { true },
     /** The node keeps this phone's reception choice (see [ReceptionV2]). */
-    private val receptionV2: () -> Boolean = { false }
+    private val receptionV2: () -> Boolean = { false },
+    /** This node's API root, for its control socket's sleep (see [updateControlSleep]). */
+    private val controlBase: () -> String? = { null }
 ) : CallEngine {
     private val control = RtcCallControl(api)
+    /** This engine's listener on its node's control socket, held only during a call. */
+    private val socketOwner = "madoka-engine-${System.identityHashCode(this)}"
     private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it,"RTC-Call-Control") }
     private val closed = AtomicBoolean()
     private val started = AtomicBoolean()
@@ -112,6 +116,21 @@ internal class RtcCallEngine(
             failedPolls == 0 && sleepyEligible() -> { sleepyActive = true; wakeLease.releaseContinuous() }
             else -> wakeLease.renew(RtcSignalingWakeLease.Reason.COMPAT_IDLE)
         }
+        updateControlSleep()
+    }
+
+    /**
+     * Idle on push, this node's requests go over HTTPS instead of its control
+     * socket, which would otherwise stay open and ping every 25 s between
+     * beats. A call (ringing included) uses the socket again at once, and
+     * listens on it: a pushed snapshot polls now instead of at the next tick.
+     */
+    private fun updateControlSleep() {
+        val base = runCatching(controlBase).getOrNull() ?: return
+        val live = !closed.get() && hasLiveCall()
+        if (live) NodeControlSocket.listen(base, socketOwner) { systemWake() } else NodeControlSocket.unlisten(socketOwner)
+        NodeControlSocket.sleep(base, controlSleepWanted(closed = closed.get(), liveCall = live,
+            sleepy = sleepyActive, receptionV2 = v2(), pushReady = runCatching(pushReady).getOrDefault(false)))
     }
 
     /** After a poll: keep the alarm beat while sleepy, else drop it. */
@@ -130,6 +149,7 @@ internal class RtcCallEngine(
             lastSleepyPollAt = 0L
             RtcSleepyListening.cancel(context)
         }
+        updateControlSleep()
     }
 
     /** Two beats in a row held back past the capability window: stay awake for a while.
@@ -499,6 +519,11 @@ internal class RtcCallEngine(
          * radio and, through the signaling lease, the CPU awake for nothing.
          * A network change or a wake hint still polls at once.
          */
+        /** Whether this node's requests should skip its control socket: idle,
+         * and woken by push (a push-sleep beat or reception v2). */
+        internal fun controlSleepWanted(closed: Boolean, liveCall: Boolean, sleepy: Boolean, receptionV2: Boolean, pushReady: Boolean): Boolean =
+            !closed && !liveCall && pushReady && (sleepy || receptionV2)
+
         internal fun idlePollDelay(live: Boolean, wakeChannelLive: Boolean, pushReady: Boolean, failedPolls: Int = 0): Long {
             if (live) return LIVE_POLL_MS
             val base = when {
@@ -516,6 +541,8 @@ internal class RtcCallEngine(
         synchronized(budgetGuard) { activeBudgets.forEach { it.close() }; activeBudgets.clear() }
         if (recoveryArmed) { recoveryArmed = false; RtcFailureRecovery.cancel(context) }
         if (sleepyActive) { sleepyActive = false; RtcSleepyListening.cancel(context) }
+        NodeControlSocket.unlisten(socketOwner)
+        runCatching(controlBase).getOrNull()?.let { NodeControlSocket.sleep(it, false) }
         wakeLease.close()
         com.callagent.host.mesh.NodeMonitor.maintain(context, force = true)
         if (networkRegistered) runCatching { connectivity.unregisterNetworkCallback(networkCallback) }

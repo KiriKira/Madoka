@@ -897,7 +897,8 @@ class HostCallService : android.app.Service() {
                 sessionInstanceId = pushSession,
                 sessionIsCurrent = { sessionStore.read()?.sameSessionInstance(targetSession) == true },
                 listeningEnabled = { CallPreferences(this).enabledFor(targetSession) },
-                receptionV2 = { ReceptionV2.active(this, targetSession) })
+                receptionV2 = { ReceptionV2.active(this, targetSession) },
+                controlBase = { targetSession.apiBaseUrl })
             engineSession = targetSession
         }
         if (connectionState !in setOf(EngineConnectionState.READY, EngineConnectionState.CONNECTING)) {

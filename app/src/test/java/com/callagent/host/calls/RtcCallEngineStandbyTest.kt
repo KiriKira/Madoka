@@ -78,6 +78,35 @@ class RtcCallEngineStandbyTest {
         try { method("poll").invoke(engine); assertEquals(0, requests) } finally { engine.close() }
     }
 
+    @Test fun controlSocketSleepsOnlyWhileIdleAndWokenByPush() {
+        assertTrue(RtcCallEngine.controlSleepWanted(closed = false, liveCall = false, sleepy = true, receptionV2 = false, pushReady = true))
+        assertTrue(RtcCallEngine.controlSleepWanted(closed = false, liveCall = false, sleepy = false, receptionV2 = true, pushReady = true))
+        // Without push, the socket may be the phone's only wake channel.
+        assertFalse(RtcCallEngine.controlSleepWanted(closed = false, liveCall = false, sleepy = true, receptionV2 = true, pushReady = false))
+        // Ringing or in a call, the socket carries signaling at once.
+        assertFalse(RtcCallEngine.controlSleepWanted(closed = false, liveCall = true, sleepy = true, receptionV2 = true, pushReady = true))
+        // The compatibility lease polls every few seconds over the socket it keeps.
+        assertFalse(RtcCallEngine.controlSleepWanted(closed = false, liveCall = false, sleepy = false, receptionV2 = false, pushReady = true))
+        assertFalse(RtcCallEngine.controlSleepWanted(closed = true, liveCall = false, sleepy = true, receptionV2 = true, pushReady = true))
+    }
+
+    @Test fun aRingingCallWakesTheSleepingControlSocketAndListensOnIt() {
+        val base = "https://sleep-node.example"
+        val snapshot = JSONObject().put("call_id", "sleep-call").put("direction", "incoming")
+            .put("state", "ringing").put("state_revision", 1L)
+        val engine = RtcCallEngine(app, MediaApi { _, _, _ -> JSONObject() }, listener,
+            pushReady = { true }, receptionV2 = { true }, controlBase = { base })
+        try {
+            method("updateContinuousLease").invoke(engine)
+            assertTrue("idle on push: no socket between beats", com.callagent.rtcmedia.NodeControlSocket.asleep(base))
+            method("store", String::class.java, JSONObject::class.java).invoke(engine, "sleep-call", snapshot)
+            method("report", String::class.java).invoke(engine, "sleep-call")
+            assertEquals(listOf(EngineCallState.INCOMING), states)
+            assertFalse("a ringing call uses the socket at once", com.callagent.rtcmedia.NodeControlSocket.asleep(base))
+        } finally { engine.close() }
+        assertFalse(com.callagent.rtcmedia.NodeControlSocket.asleep(base))
+    }
+
     private fun method(name: String, vararg parameters: Class<*>) =
         RtcCallEngine::class.java.getDeclaredMethod(name, *parameters).apply { isAccessible = true }
 }
