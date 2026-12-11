@@ -301,8 +301,8 @@ internal class RtcCallEngine(
             } else null
         }
         retired?.close()
-        if(state==EngineCallState.INCOMING)prefetchRelays(id)
-        if(state in TERMINAL)relayPrefetches.remove(id)?.cancel(true)
+        if(state==EngineCallState.INCOMING){CallTimeline.mark(id,CallTimeline.RING_RECEIVED);prefetchRelays(id)}
+        if(state in TERMINAL){relayPrefetches.remove(id)?.cancel(true);CallTimeline.forget(id)}
         updateContinuousLease()
         Log.i("GsmRtc","media=webrtc call_control=rtc call_id=$id event=control_${state.name.lowercase()}"+(if(snapshot.optBoolean("test"))" test_call=true" else ""))
         com.callagent.host.data.HostRunLog.add("RTC","call=${id.take(8)} control_${state.name.lowercase()}"+(if(snapshot.optBoolean("test"))" test_call=true" else "")+
@@ -321,6 +321,7 @@ internal class RtcCallEngine(
     }
     private fun newSession(id:String):RtcAudioSession{
         val admission=RtcAudioSession.select(api,id)
+        CallTimeline.mark(id,CallTimeline.MEDIA_SELECTED)
         configureRelayNodes()
         check(admission.getString("call_control")=="rtc"){"Server call control required"}
         return RtcAudioSession(context,admission,api,false,pcmForCall?.invoke(id),additionalRelaySources=RelayRepository.resolveForCall(context,admission.getJSONObject("binding").getString("owner_id"),id,currentNodeId=relayNodeId,nodeServers=RelayRepository.servers(admission.getJSONArray("ice_servers"))),forceRelay=com.callagent.host.BuildConfig.FORCE_RTC_RELAY,currentRelayNodeId=relayNodeId,onReady={report(id)},
@@ -400,6 +401,7 @@ internal class RtcCallEngine(
     }
 
     override fun dial(serverCallId:String,destination:String) = controlAction {
+        CallTimeline.mark(serverCallId,CallTimeline.DIAL_REQUESTED)
         store(serverCallId,control.get(serverCallId))
         startMedia(serverCallId)
         try {
@@ -409,7 +411,9 @@ internal class RtcCallEngine(
         } catch (error: Throwable) { fail(serverCallId,"dial_setup_failed"); throw error }
     }
     override fun answer(callId:String) = controlAction {
+        CallTimeline.mark(callId,CallTimeline.ANSWER_TAPPED)
         store(callId,control.operation(callId,"accept"))
+        CallTimeline.mark(callId,CallTimeline.ACCEPT_COMMITTED)
         try { startMedia(callId); wake() }
         catch (error: Throwable) { fail(callId,"answer_setup_failed"); throw error }
     }
