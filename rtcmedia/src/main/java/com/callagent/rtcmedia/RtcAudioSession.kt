@@ -83,8 +83,7 @@ class RtcAudioSession(
     private var lastStats=0L
     private var lastPoll=0L
     private var generation=1
-    @Volatile private var desiredAudio=false
-    @Volatile private var desiredMute=false
+    private val media=MediaIntent(peerSlot,NativePeer::mute,NativePeer::enableAudio)
     private var everConnected=false
 
     companion object {
@@ -116,8 +115,9 @@ class RtcAudioSession(
                 val native=NativePeer(context,callId,servers,pcm,::event,onDigit,
                     { reason -> runCatching { worker.execute { fail(reason) } }; Unit },
                     forceRelay,relaySelection::sourcesForUrl,relaySelection.hasAdditionalSources)
-                if(!peerSlot.install(native))return@execute
-                native.mute(desiredMute);native.enableAudio(desiredAudio)
+                // Publication and replay of the latest hold/mute intent are one step: a setter
+                // racing this install can no longer be overwritten by a stale replay.
+                if(!media.install(native))return@execute
                 event("native_ready elapsed_ms=${TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-preparedAt)}")
                 if(!gateway){
                     pendingOffer=native.offer()
@@ -259,8 +259,8 @@ class RtcAudioSession(
         }
     }
     fun awaitConnected(timeoutMillis:Long):Boolean = connectionLatch.await(timeoutMillis,TimeUnit.MILLISECONDS) && peer?.isConnected==true && !peerSlot.isClosed
-    fun enableAudio(enabled:Boolean){desiredAudio=enabled;if(!peerSlot.isClosed)peer?.enableAudio(enabled)}
-    fun mute(muted:Boolean){desiredMute=muted;if(!peerSlot.isClosed)peer?.mute(muted)}
+    fun enableAudio(enabled:Boolean)=media.enableAudio(enabled)
+    fun mute(muted:Boolean)=media.mute(muted)
     fun sendDtmf(digits:String){check(!peerSlot.isClosed);checkNotNull(peer).sendDtmf(digits)}
     fun markCellularActive(){
         worker.execute {

@@ -29,6 +29,8 @@ internal object CoreTelecomAdapter {
         val activation = PlatformActivation()
         val observers = java.util.concurrent.CopyOnWriteArrayList<Job>()
         @Volatile var closing = false
+        /** The platform mute stream ended while the call was live; fail-safe mute still pending. */
+        @Volatile var muteLost = false
         @Volatile var devices: List<CallEndpointCompat> = emptyList()
         @Volatile var current: CallEndpointCompat? = null
     }
@@ -108,12 +110,16 @@ internal object CoreTelecomAdapter {
                             }
                         }
                     }
-                    session.observers += watch(session) { currentCallEndpoint.collect { endpoint ->
+                    session.observers += watch(session, { endpointLost(session, it) }) { currentCallEndpoint.collect { endpoint ->
                         session.current = endpoint
                         if (!session.closing) CallRuntime.onTelecomAudioRoute(details.callId, endpoint.device().type)
                     } }
-                    session.observers += watch(session) { availableEndpoints.collect { session.devices = it; CallRuntime.notifyChanged(details.callId) } }
-                    session.observers += watch(session) { isMuted.collect { if (!session.closing) CallRuntime.onTelecomMute(details.callId, it) } }
+                    session.observers += watch(session, { endpointLost(session, it) }) {
+                        availableEndpoints.collect { session.devices = it; CallRuntime.notifyChanged(details.callId) }
+                    }
+                    session.observers += watch(session, { muteLost(session, it) }) {
+                        isMuted.collect { if (!session.closing) CallRuntime.onTelecomMute(details.callId, it) }
+                    }
                 }
             } catch (failure: Exception) {
                 Log.w("CoreTelecom", "add_call failed: ${failure.javaClass.simpleName}")
@@ -137,14 +143,27 @@ internal object CoreTelecomAdapter {
         }
     }
 
-    private fun watch(session: Session, action: suspend () -> Unit): Job = owner.launch {
-        try { action() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) {
-            // Route/mute updates are display state; losing them must not end a live call.
-            Log.w("CoreTelecom", "observer failed: ${failure.javaClass.simpleName}")
-            if (!session.closing) CallRuntime.setStatus("系统音频状态暂时无法更新。", session.details.callId)
-        }
+    private fun watch(session: Session, onLost: (Throwable?) -> Unit, action: suspend () -> Unit): Job =
+        owner.launch { observePlatform({ session.closing }, onLost, action) }
+
+    /** Route lists are display state: losing them must not end or mute a live call. */
+    private fun endpointLost(session: Session, failure: Throwable?) {
+        if (failure == null) return // The flows also end when the call does.
+        Log.w("CoreTelecom", "endpoint observer failed: ${failure.javaClass.simpleName}")
+        CallRuntime.setStatus("系统音频状态暂时无法更新。", session.details.callId)
+    }
+
+    /** A system mute (headset button, car kit, system UI) can no longer reach this call.
+     * Fail safe: stop sending, now if active or else once the call activates. */
+    private fun muteLost(session: Session, failure: Throwable?) {
+        Log.w("CoreTelecom", "mute observer ended: ${failure?.javaClass?.simpleName ?: "completed"}")
+        session.muteLost = true
+        applyMuteLost(session)
+    }
+
+    private fun applyMuteLost(session: Session) {
+        if (!session.muteLost || session.closing) return
+        if (CallRuntime.onTelecomMuteLost(session.details.callId)) session.muteLost = false
     }
 
     private fun checkCurrent(session: Session) {
@@ -178,6 +197,8 @@ internal object CoreTelecomAdapter {
         accepted()
     }
     fun activate(id: String) = operate(id) { session, control ->
+        // Business ACTIVE arrives here; a mute stream lost while ringing is applied now.
+        applyMuteLost(session)
         if (CallRuntime.snapshot(id)?.held == true || !session.activation.active) {
             val revision = session.activation.beginRequest()
             requireSuccess(control.setActive())
@@ -205,21 +226,22 @@ internal object CoreTelecomAdapter {
         val session = sessions[id]
         if (session == null) { complete(); return }
         if (session.closing) {
-            owner.launch { session.closed.await(); complete() }
+            owner.launch {
+                if (withTimeoutOrNull(UNCONFIRMED_RELEASE_CAP_MS) { session.closed.await() } == null)
+                    Log.e("CoreTelecom", "platform call still open after cap; releasing foreground")
+                complete()
+            }
             return
         }
         session.closing = true
         owner.launch {
-            try {
-                // No cancellation of addCall as a substitute for platform disconnect.
-                disconnectTelecom(session.ready, cause) { session.closed.isCompleted }
-            } catch (failure: Exception) {
-                Log.e("CoreTelecom", "disconnect failed: ${failure.javaClass.simpleName}")
-                // Keep the process owner alive; never cancel a potentially live platform session.
-            } finally {
-                session.observers.forEach { it.cancel() }
-                complete()
-            }
+            // No cancellation of addCall as a substitute for platform disconnect: the process owner
+            // stays alive and a potentially live platform session is never cancelled.
+            // An unconfirmed disconnect keeps the foreground service until addCall really returns.
+            val released = disconnectThenRelease(session.ready, cause, session.closed)
+            if (!released) Log.e("CoreTelecom", "platform call still open after cap; releasing foreground")
+            session.observers.forEach { it.cancel() }
+            complete()
         }
     }
     private fun requireSuccess(result: CallControlResult) {

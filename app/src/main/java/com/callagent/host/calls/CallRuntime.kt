@@ -333,6 +333,21 @@ object CallRuntime {
         }
     }
 
+    /**
+     * Core-Telecom's mute stream ended or failed and cannot be resubscribed, so a system mute would
+     * no longer reach this call. Fail safe once the call is active: mute, and say so. Madoka's own
+     * mute button still works, so an explicit unmute there remains the user's decision.
+     * Returns true once applied; before ACTIVE the caller keeps it pending.
+     */
+    internal fun onTelecomMuteLost(callId: String): Boolean {
+        if (snapshot(callId)?.phase != CallPhase.ACTIVE) return false
+        if (coordinator.setMuted(callId, true)) service?.setMuted(callId, true)
+        setStatus(MUTE_SYNC_LOST_STATUS, callId)
+        return true
+    }
+
+    internal const val MUTE_SYNC_LOST_STATUS = "系统静音已无法同步，已为你静音；需要说话请在 Madoka 中取消静音。"
+
     internal fun onTelecomDtmf(callId: String, digit: Char) = service?.sendDtmf(callId, digit.toString())
 
     internal fun onTelecomConnectionCreated(callId: String) {
