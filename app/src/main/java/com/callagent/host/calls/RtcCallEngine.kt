@@ -332,14 +332,19 @@ internal class RtcCallEngine(
     }
     private val relayPrefetch=Executors.newSingleThreadExecutor { r->Thread(r,"RTC-Relay-Prefetch") }
     private val relayPrefetches=ConcurrentHashMap<String,java.util.concurrent.Future<*>>()
-    private var relayNodeId:String?=null
+    @Volatile private var relayNodeId:String?=null
     private fun configureRelayNodes(){relayNodeId=com.callagent.host.data.RelayNodeSources.configure(context,sessionInstanceId)}
     private fun prefetchRelays(id:String){
         if(relayPrefetches.containsKey(id))return
         val owner=runCatching{val node=com.callagent.host.mesh.HostNodes.nodes(context).firstOrNull{it.sessionInstanceId==sessionInstanceId};node?.let{com.callagent.host.mesh.HostNodes.sessionFor(context,it)}?.ownerId ?: com.callagent.host.data.SessionStore(context).read()?.takeIf{sessionInstanceId==null||it.sessionInstanceId==sessionInstanceId}?.ownerId}.getOrNull()?:return
-        runCatching{relayPrefetches[id]=relayPrefetch.submit {runCatching{configureRelayNodes();RelayRepository.resolve(context,owner)}}}
+        // The current node's own relay is probed from its last admission and
+        // is not fetched as one of the other sources (see resolveForCall).
+        runCatching{relayPrefetches[id]=relayPrefetch.submit {runCatching{configureRelayNodes();RelayRepository.resolve(context,owner,relayNodeId)}}}
     }
     private fun newSession(id:String):RtcAudioSession{
+        // An outgoing call (or an answer whose ring was never seen) prepares
+        // relay sources while media is selected; a ringing call already began.
+        prefetchRelays(id)
         val admission=RtcAudioSession.select(api,id)
         CallTimeline.mark(id,CallTimeline.MEDIA_SELECTED)
         configureRelayNodes()
