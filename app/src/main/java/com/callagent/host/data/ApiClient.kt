@@ -186,7 +186,7 @@ class ApiClient(
     fun getCall(callId: String): RemoteCall = parseCall(authenticatedRequest("GET", "/calls/${pathSegment(callId)}"))
 
     internal fun rtcRequest(method: String, path: String, body: JSONObject?): JSONObject {
-        require(path.matches(Regex("/(rtc/ice-servers|rtc/control/test-calls|rtc/legs/[a-zA-Z0-9_-]+|rtc/control/(capability|calls(/[a-zA-Z0-9_-]+(/operations)?)?|incoming)|calls/[a-zA-Z0-9_-]+/media(/active)?)")))
+        require(path.matches(Regex("/(rtc/ice-servers|rtc/control/test-calls|rtc/legs/[a-zA-Z0-9_-]+(\\?after=[0-9]+&wait_ms=[0-9]+(&active=[01])?)?|rtc/control/(capability|calls(/[a-zA-Z0-9_-]+(/operations)?)?|incoming)|calls/[a-zA-Z0-9_-]+/media(/active|\\?wait_ms=[0-9]+)?)")))
         return try {
             if (method == "POST" && path == "/rtc/control/capability" && body?.has("enabled") == true && boundSession != null) {
                 if (sessionStore.read()?.sameSessionInstance(boundSession) != true) throw SessionChanged()
@@ -305,7 +305,7 @@ class ApiClient(
         return ServerCapabilities(json.optBoolean("rtc_call_control", false), json.optBoolean("push", false),
             (0 until items.length()).mapNotNull { items.optString(it).takeIf(String::isNotBlank) }.toSet())
             .also {
-                com.callagent.rtcmedia.NodeControlSocket.observed(apiRoot,it.extensions+if(json.optBoolean("ice_servers_v1"))setOf("ice_servers_v1")else emptySet())
+                com.callagent.rtcmedia.NodeControlSocket.observed(apiRoot,it.extensions+setOf("ice_servers_v1","rtc_leg_wait_v1").filter(json::optBoolean))
                 ServerPushSignal.observed(apiRoot, it.push)
                 com.callagent.host.calls.RtcSleep.observed(apiRoot, json.optBoolean("rtc_sleep", false))
                 com.callagent.host.calls.ReceptionV2.observed(apiRoot, json.optBoolean("reception_v2", false))
