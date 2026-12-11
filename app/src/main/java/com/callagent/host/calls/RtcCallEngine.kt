@@ -386,7 +386,7 @@ internal class RtcCallEngine(
                 }
             }
             fail(id,reason)
-            runCatching{control.operation(id,"hangup")}
+            runCatching{control.operation(id,"hangup",revision=knownRevision(id))}
         }}
     }
     private fun fail(id:String,reason:String){
@@ -425,14 +425,14 @@ internal class RtcCallEngine(
         store(serverCallId,control.get(serverCallId))
         startMedia(serverCallId)
         try {
-            store(serverCallId,control.operation(serverCallId,"start"))
+            store(serverCallId,control.operation(serverCallId,"start",revision=knownRevision(serverCallId)))
             report(serverCallId)
             wake()
         } catch (error: Throwable) { fail(serverCallId,"dial_setup_failed"); throw error }
     }
     override fun answer(callId:String) = controlAction {
         CallTimeline.mark(callId,CallTimeline.ANSWER_TAPPED)
-        store(callId,control.operation(callId,"accept"))
+        store(callId,control.operation(callId,"accept",revision=knownRevision(callId)))
         CallTimeline.mark(callId,CallTimeline.ACCEPT_COMMITTED)
         try { startMedia(callId); wake() }
         catch (error: Throwable) { fail(callId,"answer_setup_failed"); throw error }
@@ -442,13 +442,15 @@ internal class RtcCallEngine(
         // decide it; it stays ringing on the server until the gateway does, so
         // this phone stops at once on its own.
         if (reason == CallRejection.DECLINED_BY_USER && declinesEverywhere(callId)) {
-            try { store(callId,control.operation(callId,"decline_all"));endLocally(callId,"declined") }
+            try { store(callId,control.operation(callId,"decline_all",revision=knownRevision(callId)));endLocally(callId,"declined") }
             catch (error: Throwable) { fail(callId,"local_reject_unconfirmed"); throw error }
             return@controlAction
         }
-        try { store(callId,control.operation(callId,"reject"));report(callId) }
+        try { store(callId,control.operation(callId,"reject",revision=knownRevision(callId)));report(callId) }
         catch (error: Throwable) { fail(callId,"local_reject_unconfirmed"); throw error }
     }
+    /** The state_revision of the newest snapshot of [id] in hand, saving a read before an operation. */
+    private fun knownRevision(id:String):Long?=snapshots[id]?.optLong("state_revision")?.takeIf{it>0}
     override fun declinesEverywhere(callId:String)=snapshots[callId]?.optBoolean("global_decline")==true
     /** Ends a call here only; later snapshots never bring it back. */
     private fun endLocally(id:String,reason:String){
@@ -467,7 +469,7 @@ internal class RtcCallEngine(
     }
     override fun hangup(callId:String) = controlAction {
         media[callId]?.enableAudio(false)
-        try { store(callId,control.operation(callId,"hangup"));report(callId) }
+        try { store(callId,control.operation(callId,"hangup",revision=knownRevision(callId)));report(callId) }
         catch (error: Throwable) { fail(callId,"local_hangup_unconfirmed"); throw error }
     }
     override fun sendDtmf(callId:String,digits:String)=checkNotNull(media[callId]).sendDtmf(digits)

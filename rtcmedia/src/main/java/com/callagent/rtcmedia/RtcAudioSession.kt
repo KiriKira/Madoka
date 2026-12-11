@@ -71,7 +71,8 @@ class RtcAudioSession(
     val isClosed: Boolean get() = peerSlot.isClosed
     private var descriptionApplied=false
     private var readyReported=false
-    private var revision=1L
+    /** Known before the first read when the node's admission names it: the offer then needs no read. */
+    private var revision=initialRevision(admission)
     private var highestSequence=0L
     private val consumedSequences=hashSetOf<Long>()
     private data class PendingIce(val ice:JSONObject?,val operationId:String=UUID.randomUUID().toString(),val queuedAt:Long=System.nanoTime())
@@ -92,6 +93,8 @@ class RtcAudioSession(
         private const val UNUSED_PREPARATION_SECONDS=45L
         fun isAvailable(context:Context)=NativePeer.isAvailable(context)
         fun select(api:MediaApi,callId:String):JSONObject = api.request("POST","/calls/$callId/media",JSONObject().put("media_transport","webrtc"))
+        /** The leg's signaling revision from the admission, or 0 when an older node leaves it out. */
+        internal fun initialRevision(admission:JSONObject):Long=admission.optLong("revision",0L).takeIf{it>0}?:0L
     }
     private val prepared=AtomicBoolean()
     private var pendingOffer:String?=null
@@ -137,7 +140,8 @@ class RtcAudioSession(
                 checkNotNull(peer)
                 startedAt=System.nanoTime()
                 if(!gateway){
-                    refresh()
+                    // An older node's admission has no revision: read it first.
+                    if(revision<1)refresh()
                     send("offer",checkNotNull(pendingOffer))
                     pendingOffer=null
                     event("offer_sent prepared_ms=${TimeUnit.NANOSECONDS.toMillis(startedAt-preparedAt)}")
