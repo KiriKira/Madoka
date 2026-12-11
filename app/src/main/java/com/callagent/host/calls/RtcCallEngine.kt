@@ -321,7 +321,7 @@ internal class RtcCallEngine(
             } else null
         }
         retired?.close()
-        if(state==EngineCallState.INCOMING){CallTimeline.mark(id,CallTimeline.RING_RECEIVED);prefetchRelays(id)}
+        if(state==EngineCallState.INCOMING){CallTimeline.mark(id,CallTimeline.RING_RECEIVED);prefetchRelays(id);prewarmNative()}
         if(state in TERMINAL){relayPrefetches.remove(id)?.cancel(true);CallTimeline.forget(id)}
         updateContinuousLease()
         Log.i("GsmRtc","media=webrtc call_control=rtc call_id=$id event=control_${state.name.lowercase()}"+(if(snapshot.optBoolean("test"))" test_call=true" else ""))
@@ -334,6 +334,12 @@ internal class RtcCallEngine(
     private val relayPrefetches=ConcurrentHashMap<String,java.util.concurrent.Future<*>>()
     @Volatile private var relayNodeId:String?=null
     private fun configureRelayNodes(){relayNodeId=com.callagent.host.data.RelayNodeSources.configure(context,sessionInstanceId)}
+    private val nativePrewarm=Executors.newSingleThreadExecutor { r->Thread(r,"RTC-Native-Prewarm") }
+    /** Native only: the media leg is still selected at answer (see newSession). */
+    private fun prewarmNative(){
+        if(pcmForCall!=null)return
+        runCatching{nativePrewarm.execute{runCatching{RtcAudioSession.prewarm(context)}}}
+    }
     private fun prefetchRelays(id:String){
         if(relayPrefetches.containsKey(id))return
         val owner=runCatching{val node=com.callagent.host.mesh.HostNodes.nodes(context).firstOrNull{it.sessionInstanceId==sessionInstanceId};node?.let{com.callagent.host.mesh.HostNodes.sessionFor(context,it)}?.ownerId ?: com.callagent.host.data.SessionStore(context).read()?.takeIf{sessionInstanceId==null||it.sessionInstanceId==sessionInstanceId}?.ownerId}.getOrNull()?:return
@@ -542,7 +548,7 @@ internal class RtcCallEngine(
         }
     }
     override fun close(){
-        relayPrefetches.values.forEach{it.cancel(true)};relayPrefetches.clear();relayPrefetch.shutdownNow()
+        relayPrefetches.values.forEach{it.cancel(true)};relayPrefetches.clear();relayPrefetch.shutdownNow();nativePrewarm.shutdownNow()
         if(!closed.compareAndSet(false,true))return
         polling.close()
         synchronized(budgetGuard) { activeBudgets.forEach { it.close() }; activeBudgets.clear() }

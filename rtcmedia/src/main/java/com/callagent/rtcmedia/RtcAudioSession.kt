@@ -100,6 +100,9 @@ class RtcAudioSession(
         /** Longer than any ring: an incoming call expires 25 s after it is offered. */
         private const val UNUSED_PREPARATION_SECONDS=45L
         fun isAvailable(context:Context)=NativePeer.isAvailable(context)
+        /** Builds the next call's native audio stack while an incoming call rings.
+         * Nothing is selected or signaled: the 30 s negotiation starts only at answer. */
+        fun prewarm(context:Context)=NativePeer.prewarm(context)
         fun select(api:MediaApi,callId:String):JSONObject = api.request("POST","/calls/$callId/media",JSONObject().put("media_transport","webrtc"))
         /** The leg's signaling revision from the admission, or 0 when an older node leaves it out. */
         internal fun initialRevision(admission:JSONObject):Long=admission.optLong("revision",0L).takeIf{it>0}?:0L
