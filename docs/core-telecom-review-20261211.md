@@ -64,6 +64,31 @@
 - 30 秒上限后释放前台服务，是在“系统通话可能残留”和“前台服务和通知永远不走”之间的取舍。
 - 设备上用 dumpsys 确认无残留，仍属 P2 设备证据，本次未做。
 
+## 跨仓库处理
+
+第一批三项逐个核对了 Madoka、Homura、SoulGem 和 GriefSeed。
+
+| 项目 | 初始化回放竞态 | 静音流丢失 | 断开结果未知 |
+| --- | --- | --- | --- |
+| Madoka 本分支 | 已修（`6b5d717`、`abbe5b4`） | 已修 | 已修 |
+| Madoka `main` | 已修，分支 `claude/zealous-pascal-20vnxt`（`200d063`） | 不涉及：`main` 没有 Core-Telecom | 不涉及 |
+| Homura `main` | 已修，分支 `claude/zealous-pascal-20vnxt`（`5c1daec`） | 不涉及 | 不涉及 |
+| SoulGem | 不涉及 | 不涉及 | 不涉及 |
+| GriefSeed | 不涉及 | 不涉及 | 不涉及 |
+
+- Homura 的 `rtcmedia` 是独立副本，用 `PeerLifecycle` 而不是 `CloseableSlot`，`RtcAudioSession` 里有同样的“发布后回放旧值”。网关只在蜂窝音频开始后调用 `enableAudio(true)`，碰上窗口的概率很低，后果是网关不发声（单通）。为同一份 `MediaIntent` 加了 `PeerLifecycle.tryInstall`。
+- `MediaIntent.kt` 和 `MediaIntentTest.kt` 在三处逐字相同。它们通过函数参数取发布和当前 peer，不依赖具体 slot 类型。以后改动请三处同步。
+- 两个服务端都没有保持或静音的概念。保持和静音只在手机端控制本地发送；断开确认由 Telecom 和 Madoka 本地处理。第一批不需要改服务端。
+
+第二批（用缓存版本直接 accept）的服务端前提也核对过，两个服务端语义一致，不需要改：
+
+- 同一 `operation_id` 先按已提交结果重放，再检查版本；同 ID 不同内容返回冲突。SoulGem 见 `controlReplay`，GriefSeed 见 `store.replay`。
+- 版本必须与控制快照的 `state_revision` 严格相等，否则返回 `409 CALL_STATE_CONFLICT`。
+- 其他主机已占用候选时返回 `409 GATEWAY_BUSY`。错误码和 `CALL_STATE_CONFLICT` 不同，客户端不能把它当成“重新读取再试”。
+- 注意：缓存的版本必须来自控制快照（`/v1/rtc/control/calls/{id}`，通话级 `state_revision`）。SoulGem 通话记录接口返回的是 `COALESCE(参与者版本, 通话版本)`，这个值不能拿来做 accept，否则每次都会 409，然后回落到 GET。
+
+第三批的 ICE restart 需要 Madoka、Homura、SoulGem 和 GriefSeed 四处同时改协议（`protocol/rtc-v1` 和两个服务端的控制状态机），应作为单独的跨仓库变更设计和交付。
+
 ## 请审阅的问题
 
 1. 静音流丢失后允许用户在 Madoka 中取消静音，是否接受？如果坚持强制静音，需要给出不能重订阅时的退出方式。
