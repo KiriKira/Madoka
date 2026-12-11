@@ -101,6 +101,17 @@ class GatewayStatusPresenterTest {
     }
 
     @Test
+    fun simsRemovedByAResyncGetNoRow() {
+        // Re-seating the tray and adding a second card: the old slot-0 line is
+        // removed and a new one takes its slot. Only the two current SIMs show.
+        val old = line(0, state = "removed", verified = false).copy(simId = "sim-old")
+        val status = GatewayStatusPresenter.present(gateway(), listOf(old, line(0), line(1)), now, ZoneOffset.UTC)
+        assertEquals(listOf("sim-0", "sim-1"), status.sims.map { it.simId })
+        assertTrue(status.sims.all { it.usable })
+        assertEquals(Tone.OK, status.tone)
+    }
+
+    @Test
     fun lowBatteryWarnsOnlyWhenNotCharging() {
         assertEquals(Tone.WARNING, GatewayStatusPresenter.present(gateway(battery = 10, charging = false), listOf(line(0)), now).tone)
         assertEquals(Tone.OK, GatewayStatusPresenter.present(gateway(battery = 10, charging = true), listOf(line(0)), now).tone)

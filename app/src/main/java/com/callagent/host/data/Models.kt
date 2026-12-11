@@ -97,6 +97,13 @@ data class SimLine @JvmOverloads constructor(
 ) {
     val canSend: Boolean get() = state == "active" && identityVerified
 
+    /**
+     * False once the gateway re-synced its SIM list without this line. Removed
+     * lines stay cached so old threads keep their label, but they are not the
+     * gateway's SIMs any more: a replacement in the same slot has a new id.
+     */
+    val isCurrent: Boolean get() = state != "removed"
+
     override fun toString(): String {
         val number = phoneNumber?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
         val warning = if (canSend) "" else " · ${stateLabel()}"

@@ -375,9 +375,15 @@ class MainActivityThemeTest {
             activityController.get().findViewById<View>(R.id.dialer_open).performClick()
             assertDashboardSims(activityController.get())
 
+            val initialGroup = activityController.get().findViewById<ChipGroup>(R.id.dialer_sim_selector)
             val initialChips = chips(activityController.get())
             initialChips[1].performClick()
             assertTrue("second cached SIM should remain selectable", chips(activityController.get())[1].isChecked)
+            assertEquals("switching SIM should move the check, not keep both", 1, chips(activityController.get()).count { it.isChecked })
+            assertTrue("switching SIM should not rebuild the dial pad",
+                initialGroup === activityController.get().findViewById<ChipGroup>(R.id.dialer_sim_selector))
+            chips(activityController.get())[1].performClick()
+            assertTrue("tapping the chosen SIM again should keep it chosen", chips(activityController.get())[1].isChecked)
             assertDashboardSims(activityController.get())
 
             activityController.recreate()

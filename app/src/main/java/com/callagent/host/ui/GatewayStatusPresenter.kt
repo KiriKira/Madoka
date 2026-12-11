@@ -51,11 +51,14 @@ object GatewayStatusPresenter {
 
     fun present(
         gateway: GatewaySnapshot?,
-        sims: List<SimLine>,
+        cachedSims: List<SimLine>,
         nowMillis: Long,
         zone: ZoneId = ZoneId.systemDefault(),
         server: ServerLink = ServerLink.Connected
     ): GatewayStatus {
+        // A re-synced gateway leaves its old lines behind as "removed"; they
+        // are history, not SIMs the gateway holds, so they get no row.
+        val sims = cachedSims.filter { it.isCurrent }
         if (gateway == null) {
             if (server is ServerLink.Unreachable) {
                 return GatewayStatus("无法连接服务器", server.reason, Tone.WARNING,
@@ -114,7 +117,6 @@ object GatewayStatusPresenter {
             .joinToString(" · ").ifBlank { slot }
         val stateProblem = when {
             line.state == "pending_local_confirmation" -> "待 Homura 确认"
-            line.state == "removed" -> "已移除"
             !line.identityVerified || line.state == "unverified" -> "需在 Homura 重新确认"
             line.state != "active" -> line.state
             else -> null

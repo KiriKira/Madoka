@@ -98,6 +98,7 @@ import com.google.android.material.floatingactionbutton.ExtendedFloatingActionBu
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.callagent.host.ui.AdaptiveLayoutDecision
+import com.callagent.host.ui.DialerBottomRow
 import com.callagent.host.ui.AdaptiveWindowLayoutPolicy
 import com.callagent.host.ui.FoldGeometry
 import com.callagent.host.ui.ServerLink
@@ -1886,7 +1887,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderDialer(content: LinearLayout): View {
         // Removed SIMs remain in the cache for history, but are no longer
         // choices for a new call, even when a replacement uses the same slot.
-        val dialerSims = sims.filter { it.state != "removed" }
+        val dialerSims = sims.filter { it.isCurrent }
         selectedSimId = DialerSimChoice.choose(selectedSimId, CallPreferences(this).lastDialSim, dialerSims)
         content.addView(topBar("拨号"))
 
@@ -2009,16 +2010,26 @@ class MainActivity : AppCompatActivity() {
         panel.addView(keypad, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         // Bottom row: SIM choice on the left, the call button in the middle.
-        val bottomRow = FrameLayout(this).apply { setPadding(0, dp(8), 0, 0) }
         val selector = ChipGroup(this).apply {
             id = R.id.dialer_sim_selector
             isSaveEnabled = false
             isSaveFromParentEnabled = false
             isSingleSelection = true
-            isSelectionRequired = false
+            // A tap on the chosen SIM keeps it chosen instead of leaving none.
+            isSelectionRequired = true
             isSingleLine = true
             chipSpacingHorizontal = dp(6)
         }
+        // The chosen SIM is filled with the primary color; the others are
+        // plain tonal chips with no outline, so the outline never reads as
+        // the selection.
+        val chipStates = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        val chipFill = android.content.res.ColorStateList(chipStates, intArrayOf(
+            materialColor(androidx.appcompat.R.attr.colorPrimary),
+            materialColor(com.google.android.material.R.attr.colorSurfaceContainerHighest)))
+        val chipText = android.content.res.ColorStateList(chipStates, intArrayOf(
+            materialColor(com.google.android.material.R.attr.colorOnPrimary),
+            materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant)))
         dialerSims.sortedBy { it.slotIndex }.forEach { line ->
             val chip = Chip(this).apply {
                 text = DialerSimChoice.chipLabel(line)
@@ -2030,17 +2041,21 @@ class MainActivity : AppCompatActivity() {
                 minHeight = dp(48)
                 isChecked = line.simId == selectedSimId
                 isCheckedIconVisible = false
+                chipBackgroundColor = chipFill
+                setTextColor(chipText)
+                chipStrokeWidth = 0f
                 contentDescription = "SIM ${line.slotIndex + 1}, ${line.label}${line.phoneNumber?.let { ", $it" }.orEmpty()}"
                 isSaveEnabled = false
                 isSaveFromParentEnabled = false
             }
             selector.addView(chip)
+            // The group already moved the check; only the call state follows.
+            // Rebuilding the page here made the whole dial pad flicker.
             chip.setOnClickListener {
                 selectedSimId = line.simId
-                renderCurrentScreen(preserveInput = true)
+                updateDialButtonState()
             }
         }
-        val selected = dialerSims.firstOrNull { it.simId == selectedSimId }
         val dial = button("拨打").apply {
             id = R.id.dialer_call_button
             contentDescription = "拨出"
@@ -2054,24 +2069,14 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = dp(28)
             insetTop = 0
             insetBottom = 0
-            setOnClickListener { beginDial(selected, destination.text?.toString().orEmpty()) }
+            setOnClickListener {
+                beginDial(dialerSims.firstOrNull { it.simId == selectedSimId }, destination.text?.toString().orEmpty())
+            }
         }
         dialerCallButton = dial
-        bottomRow.addView(dial, FrameLayout.LayoutParams(dp(136), dp(if (compact) 48 else 56), Gravity.CENTER))
-        bottomRow.addView(selector, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START))
-        // Two SIM chips and a centered call button overlap on narrow windows; stack them there.
-        bottomRow.addOnLayoutChangeListener { row, _, _, _, _, _, _, _, _ ->
-            val chipsEnd = selector.right
-            val callStart = dial.left
-            if (selector.childCount > 0 && chipsEnd > callStart && selector.layoutParams.let { (it as FrameLayout.LayoutParams).gravity != (Gravity.TOP or Gravity.CENTER_HORIZONTAL) }) {
-                row.post {
-                    selector.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-                    dial.layoutParams = (dial.layoutParams as FrameLayout.LayoutParams).apply {
-                        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                        topMargin = dp(52)
-                    }
-                }
-            }
+        val bottomRow = DialerBottomRow(this, selector, dial,
+            callWidth = dp(136), callHeight = dp(if (compact) 48 else 56), gap = dp(6)).apply {
+            setPadding(0, dp(8), 0, 0)
         }
         panel.addView(bottomRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -2528,12 +2533,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun chooseConversationSim(route: HostDestination.Conversation) {
-        if (sims.isEmpty()) return
-        val labels = sims.sortedBy { it.slotIndex }.map { "SIM ${it.slotIndex + 1} · ${it.label}" }.toTypedArray()
+        val lines = sims.filter { it.isCurrent }.sortedBy { it.slotIndex }
+        if (lines.isEmpty()) return
+        val labels = lines.map { "SIM ${it.slotIndex + 1} · ${it.label}" }.toTypedArray()
         MaterialAlertDialogBuilder(this)
             .setTitle("选择发送线路")
             .setItems(labels) { _, which ->
-                val line = sims.sortedBy { it.slotIndex }.getOrNull(which) ?: return@setItems
+                val line = lines.getOrNull(which) ?: return@setItems
                 composerTransfer = (composeRecipient?.text?.toString() ?: route.peer) to composeBody?.text?.toString().orEmpty()
                 saveVisibleDraft()
                 selectedSimId = line.simId
