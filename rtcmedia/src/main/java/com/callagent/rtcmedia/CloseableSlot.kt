@@ -10,15 +10,19 @@ internal class CloseableSlot<T : AutoCloseable> {
     fun get(): T? = value
 
     fun install(resource: T): Boolean {
-        val accepted = synchronized(lock) {
-            if (isClosed) false else {
-                check(value == null)
-                value = resource
-                true
-            }
-        }
+        val accepted = tryInstall(resource)
         if (!accepted) resource.close()
         return accepted
+    }
+
+    /** Publishes [resource] unless the slot is closed. A rejected resource stays the caller's to close,
+     * so a caller holding its own lock can dispose of it after releasing that lock. */
+    fun tryInstall(resource: T): Boolean = synchronized(lock) {
+        if (isClosed) false else {
+            check(value == null)
+            value = resource
+            true
+        }
     }
 
     /** Returns true only for the caller that retired the slot, even if disposal throws.
