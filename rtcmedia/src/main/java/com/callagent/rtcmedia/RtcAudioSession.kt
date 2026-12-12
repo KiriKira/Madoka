@@ -89,8 +89,10 @@ class RtcAudioSession(
     private var lastPoll=0L
     /** Highest revision READ from the leg; ACKs of our own commands never raise it. */
     private val readRevision=java.util.concurrent.atomic.AtomicLong()
+    /** Connected with nothing left to send: the timer's 2 s reads are enough and long-polls pause. */
+    @Volatile private var steady=false
     private val wake=LegWake(signalBase,api,legId,readRevision::get,{ if(gateway) null else cellularActive },
-        { peerSlot.isClosed || failed.get() }) { result -> runCatching { worker.execute { poll(result,force=true) } }; Unit }
+        { peerSlot.isClosed || failed.get() },{ steady }) { result -> runCatching { worker.execute { poll(result,force=true) } }; Unit }
     private var generation=1
     @Volatile private var desiredAudio=false
     @Volatile private var desiredMute=false
@@ -105,6 +107,15 @@ class RtcAudioSession(
         fun prewarm(context:Context)=NativePeer.prewarm(context)
         fun select(api:MediaApi,callId:String):JSONObject = api.request("POST","/calls/$callId/media",JSONObject().put("media_transport","webrtc"))
         /** The leg's signaling revision from the admission, or 0 when an older node leaves it out. */
+        /**
+         * What the session may count as read once its offer is committed. The
+         * offer needs the exact revision, so an ACK one past it means nothing
+         * else committed since the state it started from (a fresh leg from the
+         * admission, or a read): there is nothing to read up to the ACK, and the
+         * first wait can ask for what comes after it instead of re-reading.
+         */
+        internal fun readAfterOffer(offeredAt:Long,ack:Long,admitted:Boolean,read:Long):Long =
+            if(ack==offeredAt+1 && (admitted || read>=offeredAt))maxOf(read,ack) else read
         internal fun initialRevision(admission:JSONObject):Long=admission.optLong("revision",0L).takeIf{it>0}?:0L
     }
     private val prepared=AtomicBoolean()
@@ -152,8 +163,11 @@ class RtcAudioSession(
                 startedAt=System.nanoTime()
                 if(!gateway){
                     // An older node's admission has no revision: read it first.
-                    if(revision<1)refresh()
+                    val admitted=revision>=1
+                    if(!admitted)refresh()
+                    val offeredAt=revision
                     send("offer",checkNotNull(pendingOffer))
+                    readRevision.set(readAfterOffer(offeredAt,revision,admitted,readRevision.get()))
                     pendingOffer=null
                     event("offer_sent prepared_ms=${TimeUnit.NANOSECONDS.toMillis(startedAt-preparedAt)}")
                 }
@@ -177,7 +191,8 @@ class RtcAudioSession(
         val now=System.nanoTime()
         // A host's call is up only once the gateway reports cellular audio,
         // so keep polling briskly until then.
-        if(supplied==null && !force && isConnected && (gateway || cellularActive) && outgoingIce.isEmpty() && peer?.hasQueuedCandidates!=true && localEndQueued && now-lastPoll<2_000_000_000L)return
+        steady=isConnected && (gateway || cellularActive) && outgoingIce.isEmpty() && peer?.hasQueuedCandidates!=true && localEndQueued
+        if(supplied==null && !force && steady && now-lastPoll<2_000_000_000L)return
         try {
             val result=when{
                 supplied!=null -> absorb(supplied)

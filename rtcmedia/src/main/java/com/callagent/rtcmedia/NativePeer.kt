@@ -42,7 +42,7 @@ internal class NativePeer(
     fun takeCandidates(): LocalIceQueue.Batch<IceCandidate> = localCandidates.drain()
     private val lock = Any()
     /** Built while the call rang (see [prewarm]), or now. Disposed by [close] either way. */
-    private val kit: Kit = (if (pcm == null) warm.take() else null)?.also { it.failures.set(onFailure); onEvent("native_prewarmed") }
+    private val kit: Kit = (if (pcm == null) warm.take(PREWARM_JOIN_NS) else null)?.also { it.failures.set(onFailure); onEvent("native_prewarmed") }
         ?: Kit.build(context, pcm, onFailure)
     private val scheduler get() = kit.scheduler
     private val module: JavaAudioDeviceModule get() = kit.module
@@ -116,6 +116,8 @@ internal class NativePeer(
         fun isAvailable(context: Context): Boolean = runCatching { initialize(context); true }.getOrDefault(false)
         /** Longer than any ring: an incoming call expires 25 s after it is offered. */
         private const val PREWARM_TTL_NS = 45_000_000_000L
+        /** A call answered mid-prewarm waits this long for that stack instead of building a second. */
+        private const val PREWARM_JOIN_NS = 2_000_000_000L
         private val warm = WarmSlot<Kit>(PREWARM_TTL_NS, Kit::dispose)
         private val warmExpiry = Executors.newSingleThreadScheduledExecutor { Thread(it, "RTC-Native-Prewarm").apply { isDaemon = true } }
         /**
@@ -125,9 +127,7 @@ internal class NativePeer(
          * stack is released after [PREWARM_TTL_NS].
          */
         fun prewarm(context: Context) {
-            if (!warm.wanted()) return
-            val kit = runCatching { Kit.build(context, null) {} }.getOrNull() ?: return
-            warm.offer(kit)
+            if (!warm.prepare { Kit.build(context, null) {} }) return
             runCatching { warmExpiry.schedule({ warm.expire() }, PREWARM_TTL_NS + 1_000_000_000L, java.util.concurrent.TimeUnit.NANOSECONDS) }
         }
     }
