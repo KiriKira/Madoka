@@ -130,4 +130,11 @@ class RtcCallEngineOfflineTest {
             assertTrue("validation returning on the same network polls at once", requests.get() > before)
         } finally { engine.close() }
     }
+
+    @Test fun failureBackoffIsOnByDefaultAndASavedChoiceIsKept() {
+        val app: Context = RuntimeEnvironment.getApplication()
+        assertTrue(StandbyPowerPolicy.releaseDuringFailure(app))
+        StandbyPowerPolicy.setReleaseDuringFailure(app, false)
+        assertFalse(StandbyPowerPolicy.releaseDuringFailure(app))
+    }
 }

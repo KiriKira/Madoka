@@ -29,13 +29,7 @@ JobScheduler 恢复任务直接读取事件并投递通知，不把一次失败�
 bash gradlew :app:assembleDebug
 ```
 
-实验构建（仅供对照验证）：
-
-```sh
-bash gradlew :app:assembleDebug -PstandbyExperiments=true
-```
-
-`BuildConfig.STANDBY_EXPERIMENTS` 默认 `false`。开启后同时启用：元数据 5 分钟刷新、已打开 WSS 的短信兜底 120 秒、空闲同步失败退避至 300 秒、关闭客户端主动 Ping。当前组合用于建立初步对照，出现问题时应拆分变量测试；不能把它当作已验收的发布设置。通知失败重试仍使用原来的 30 秒常量。
+原 `standbyExperiments`、`standbyFailureBackoff`、`standbySlowRtc` 构建开关已移除：空闲同步失败退避（30 秒起翻倍，最多 300 秒）始终生效，慢速空闲 RTC 试验值已删除。“故障退避省电”改为默认开启，用户此前手动保存的选择保持不变。通知失败重试仍使用原来的 30 秒常量。
 
 ## 尚未实施/未达到的门槛
 

@@ -5,8 +5,12 @@ import android.content.Context
 /** Device-local standby choices. Never restored through account backup. */
 internal object StandbyPowerPolicy {
     private const val PREFS = "host-standby-runtime"
+    /**
+     * Releases the idle signaling lease while every sync keeps failing and no
+     * call is up: on by default. A choice the user saved earlier is kept.
+     */
     fun releaseDuringFailure(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("release_failed_idle", false)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("release_failed_idle", true)
 
     fun setReleaseDuringFailure(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
