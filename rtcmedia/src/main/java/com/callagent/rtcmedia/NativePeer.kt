@@ -41,10 +41,12 @@ internal class NativePeer(
     val hasQueuedCandidates: Boolean get() = localCandidates.hasCandidates()
     fun takeCandidates(): LocalIceQueue.Batch<IceCandidate> = localCandidates.drain()
     private val lock = Any()
-    private val scheduler = Executors.newSingleThreadScheduledExecutor()
-    private val pacer = ExternalPlayout.FramePacer()
-    private val module: JavaAudioDeviceModule
-    private val factory: PeerConnectionFactory
+    /** Built while the call rang (see [prewarm]), or now. Disposed by [close] either way. */
+    private val kit: Kit = (if (pcm == null) warm.take(PREWARM_JOIN_NS) else null)?.also { it.failures.set(onFailure); onEvent("native_prewarmed") }
+        ?: Kit.build(context, pcm, onFailure)
+    private val scheduler get() = kit.scheduler
+    private val module: JavaAudioDeviceModule get() = kit.module
+    private val factory: PeerConnectionFactory get() = kit.factory
     private val source: AudioSource
     private val track: AudioTrack
     private val peer: PeerConnection
@@ -57,6 +59,52 @@ internal class NativePeer(
     @Volatile private var audioEnabled = false
     @Volatile private var muted = false
 
+    /**
+     * The per-call audio device module and peer connection factory. Building
+     * them opens no microphone, speaker or socket: recording and playout start
+     * only once a peer enables audio. Error callbacks reach whoever owns the
+     * kit at the time.
+     */
+    internal class Kit(val scheduler: java.util.concurrent.ScheduledExecutorService, val module: JavaAudioDeviceModule,
+                       val factory: PeerConnectionFactory, val failures: java.util.concurrent.atomic.AtomicReference<(String) -> Unit>) {
+        fun dispose() { runCatching { factory.dispose() }; runCatching { module.release() }; scheduler.shutdownNow() }
+        companion object {
+            fun build(context: Context, pcm: PcmBridge?, onFailure: (String) -> Unit): Kit {
+                initialize(context)
+                val failures = java.util.concurrent.atomic.AtomicReference(onFailure)
+                val fail: (String) -> Unit = { reason -> failures.get()(reason) }
+                val scheduler = Executors.newSingleThreadScheduledExecutor()
+                val pacer = ExternalPlayout.FramePacer()
+                val builder = JavaAudioDeviceModule.builder(context.applicationContext)
+                    .setScheduler(scheduler).setSampleRate(16000).setEnableVolumeLogger(false)
+                    .setUseHardwareAcousticEchoCanceler(pcm == null).setUseHardwareNoiseSuppressor(pcm == null)
+                if (pcm != null) {
+                    builder.setAudioBufferCallback { buffer, format, channels, rate, _, _ ->
+                        pacer.awaitNextFrame()
+                        try { pcm.fill(buffer, format, channels, rate) }
+                        catch (_: Throwable) { buffer.clear(); while (buffer.hasRemaining()) buffer.put(0.toByte());buffer.rewind();fail("external_pcm_capture_format") }
+                        System.nanoTime()
+                    }
+                    builder.setPlaybackSamplesReadyCallback { samples ->
+                        try { pcm.decoded(samples.audioFormat,samples.channelCount,samples.sampleRate,samples.data) }
+                        catch (_: Throwable) { fail("external_pcm_playout_format") }
+                    }
+                }
+                builder.setAudioRecordErrorCallback(object : JavaAudioDeviceModule.AudioRecordErrorCallback {
+                    override fun onWebRtcAudioRecordInitError(message: String) = fail("audio_capture_init")
+                    override fun onWebRtcAudioRecordStartError(code: JavaAudioDeviceModule.AudioRecordStartErrorCode,message: String) = fail("audio_capture_start")
+                    override fun onWebRtcAudioRecordError(message: String) = fail("audio_capture_runtime")
+                }).setAudioTrackErrorCallback(object : JavaAudioDeviceModule.AudioTrackErrorCallback {
+                    override fun onWebRtcAudioTrackInitError(message: String) = fail("audio_playout_init")
+                    override fun onWebRtcAudioTrackStartError(code: JavaAudioDeviceModule.AudioTrackStartErrorCode,message: String) = fail("audio_playout_start")
+                    override fun onWebRtcAudioTrackError(message: String) = fail("audio_playout_runtime")
+                })
+                val module = builder.createAudioDeviceModule()
+                if (pcm != null) ExternalPlayout.enable(module)
+                return Kit(scheduler, module, PeerConnectionFactory.builder().setAudioDeviceModule(module).createPeerConnectionFactory(), failures)
+            }
+        }
+    }
     companion object {
         @Volatile private var initialized = false
         @Synchronized fun initialize(context: Context) {
@@ -66,37 +114,25 @@ internal class NativePeer(
             initialized = true
         }
         fun isAvailable(context: Context): Boolean = runCatching { initialize(context); true }.getOrDefault(false)
+        /** Longer than any ring: an incoming call expires 25 s after it is offered. */
+        private const val PREWARM_TTL_NS = 45_000_000_000L
+        /** A call answered mid-prewarm waits this long for that stack instead of building a second. */
+        private const val PREWARM_JOIN_NS = 2_000_000_000L
+        private val warm = WarmSlot<Kit>(PREWARM_TTL_NS, Kit::dispose)
+        private val warmExpiry = Executors.newSingleThreadScheduledExecutor { Thread(it, "RTC-Native-Prewarm").apply { isDaemon = true } }
+        /**
+         * Builds the next call's native audio stack ahead of time, while an
+         * incoming call rings: no signaling, no media leg, no microphone. Only
+         * for calls using the device's own audio (no PCM bridge). An unused
+         * stack is released after [PREWARM_TTL_NS].
+         */
+        fun prewarm(context: Context) {
+            if (!warm.prepare { Kit.build(context, null) {} }) return
+            runCatching { warmExpiry.schedule({ warm.expire() }, PREWARM_TTL_NS + 1_000_000_000L, java.util.concurrent.TimeUnit.NANOSECONDS) }
+        }
     }
 
     init {
-        initialize(context)
-        val builder = JavaAudioDeviceModule.builder(context.applicationContext)
-            .setScheduler(scheduler).setSampleRate(16000).setEnableVolumeLogger(false)
-            .setUseHardwareAcousticEchoCanceler(pcm == null).setUseHardwareNoiseSuppressor(pcm == null)
-        if (pcm != null) {
-            builder.setAudioBufferCallback { buffer, format, channels, rate, _, _ ->
-                pacer.awaitNextFrame()
-                try { pcm.fill(buffer, format, channels, rate) }
-                catch (_: Throwable) { buffer.clear(); while (buffer.hasRemaining()) buffer.put(0.toByte());buffer.rewind();onFailure("external_pcm_capture_format") }
-                System.nanoTime()
-            }
-            builder.setPlaybackSamplesReadyCallback { samples ->
-                try { pcm.decoded(samples.audioFormat,samples.channelCount,samples.sampleRate,samples.data) }
-                catch (_: Throwable) { onFailure("external_pcm_playout_format") }
-            }
-        }
-        builder.setAudioRecordErrorCallback(object : JavaAudioDeviceModule.AudioRecordErrorCallback {
-            override fun onWebRtcAudioRecordInitError(message: String) = onFailure("audio_capture_init")
-            override fun onWebRtcAudioRecordStartError(code: JavaAudioDeviceModule.AudioRecordStartErrorCode,message: String) = onFailure("audio_capture_start")
-            override fun onWebRtcAudioRecordError(message: String) = onFailure("audio_capture_runtime")
-        }).setAudioTrackErrorCallback(object : JavaAudioDeviceModule.AudioTrackErrorCallback {
-            override fun onWebRtcAudioTrackInitError(message: String) = onFailure("audio_playout_init")
-            override fun onWebRtcAudioTrackStartError(code: JavaAudioDeviceModule.AudioTrackStartErrorCode,message: String) = onFailure("audio_playout_start")
-            override fun onWebRtcAudioTrackError(message: String) = onFailure("audio_playout_runtime")
-        })
-        module = builder.createAudioDeviceModule()
-        if (pcm != null) ExternalPlayout.enable(module)
-        factory = PeerConnectionFactory.builder().setAudioDeviceModule(module).createPeerConnectionFactory()
         val observer = object : PeerConnection.Observer {
             override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {

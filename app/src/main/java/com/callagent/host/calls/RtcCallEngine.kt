@@ -20,9 +20,13 @@ internal class RtcCallEngine(
     private val sessionIsCurrent: () -> Boolean = { true },
     private val listeningEnabled: () -> Boolean = { true },
     /** The node keeps this phone's reception choice (see [ReceptionV2]). */
-    private val receptionV2: () -> Boolean = { false }
+    private val receptionV2: () -> Boolean = { false },
+    /** This node's API root, for its control socket's sleep (see [updateControlSleep]). */
+    private val controlBase: () -> String? = { null }
 ) : CallEngine {
     private val control = RtcCallControl(api)
+    /** This engine's listener on its node's control socket, held only during a call. */
+    private val socketOwner = "madoka-engine-${System.identityHashCode(this)}"
     private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it,"RTC-Call-Control") }
     private val closed = AtomicBoolean()
     private val started = AtomicBoolean()
@@ -112,6 +116,21 @@ internal class RtcCallEngine(
             failedPolls == 0 && sleepyEligible() -> { sleepyActive = true; wakeLease.releaseContinuous() }
             else -> wakeLease.renew(RtcSignalingWakeLease.Reason.COMPAT_IDLE)
         }
+        updateControlSleep()
+    }
+
+    /**
+     * Idle on push, this node's requests go over HTTPS instead of its control
+     * socket, which would otherwise stay open and ping every 25 s between
+     * beats. A call (ringing included) uses the socket again at once, and
+     * listens on it: a pushed snapshot polls now instead of at the next tick.
+     */
+    private fun updateControlSleep() {
+        val base = runCatching(controlBase).getOrNull() ?: return
+        val live = !closed.get() && hasLiveCall()
+        if (live) NodeControlSocket.listen(base, socketOwner) { systemWake() } else NodeControlSocket.unlisten(socketOwner)
+        NodeControlSocket.sleep(base, controlSleepWanted(closed = closed.get(), liveCall = live,
+            sleepy = sleepyActive, receptionV2 = v2(), pushReady = runCatching(pushReady).getOrDefault(false)))
     }
 
     /** After a poll: keep the alarm beat while sleepy, else drop it. */
@@ -130,6 +149,7 @@ internal class RtcCallEngine(
             lastSleepyPollAt = 0L
             RtcSleepyListening.cancel(context)
         }
+        updateControlSleep()
     }
 
     /** Two beats in a row held back past the capability window: stay awake for a while.
@@ -301,8 +321,8 @@ internal class RtcCallEngine(
             } else null
         }
         retired?.close()
-        if(state==EngineCallState.INCOMING)prefetchRelays(id)
-        if(state in TERMINAL)relayPrefetches.remove(id)?.cancel(true)
+        if(state==EngineCallState.INCOMING){CallTimeline.mark(id,CallTimeline.RING_RECEIVED);prefetchRelays(id);prewarmNative()}
+        if(state in TERMINAL){relayPrefetches.remove(id)?.cancel(true);CallTimeline.forget(id)}
         updateContinuousLease()
         Log.i("GsmRtc","media=webrtc call_control=rtc call_id=$id event=control_${state.name.lowercase()}"+(if(snapshot.optBoolean("test"))" test_call=true" else ""))
         com.callagent.host.data.HostRunLog.add("RTC","call=${id.take(8)} control_${state.name.lowercase()}"+(if(snapshot.optBoolean("test"))" test_call=true" else "")+
@@ -312,18 +332,30 @@ internal class RtcCallEngine(
     }
     private val relayPrefetch=Executors.newSingleThreadExecutor { r->Thread(r,"RTC-Relay-Prefetch") }
     private val relayPrefetches=ConcurrentHashMap<String,java.util.concurrent.Future<*>>()
-    private var relayNodeId:String?=null
+    @Volatile private var relayNodeId:String?=null
     private fun configureRelayNodes(){relayNodeId=com.callagent.host.data.RelayNodeSources.configure(context,sessionInstanceId)}
+    private val nativePrewarm=Executors.newSingleThreadExecutor { r->Thread(r,"RTC-Native-Prewarm") }
+    /** Native only: the media leg is still selected at answer (see newSession). */
+    private fun prewarmNative(){
+        if(pcmForCall!=null)return
+        runCatching{nativePrewarm.execute{runCatching{RtcAudioSession.prewarm(context)}}}
+    }
     private fun prefetchRelays(id:String){
         if(relayPrefetches.containsKey(id))return
         val owner=runCatching{val node=com.callagent.host.mesh.HostNodes.nodes(context).firstOrNull{it.sessionInstanceId==sessionInstanceId};node?.let{com.callagent.host.mesh.HostNodes.sessionFor(context,it)}?.ownerId ?: com.callagent.host.data.SessionStore(context).read()?.takeIf{sessionInstanceId==null||it.sessionInstanceId==sessionInstanceId}?.ownerId}.getOrNull()?:return
-        runCatching{relayPrefetches[id]=relayPrefetch.submit {runCatching{configureRelayNodes();RelayRepository.resolve(context,owner)}}}
+        // The current node's own relay is probed from its last admission and
+        // is not fetched as one of the other sources (see resolveForCall).
+        runCatching{relayPrefetches[id]=relayPrefetch.submit {runCatching{configureRelayNodes();RelayRepository.resolve(context,owner,relayNodeId)}}}
     }
     private fun newSession(id:String):RtcAudioSession{
+        // An outgoing call (or an answer whose ring was never seen) prepares
+        // relay sources while media is selected; a ringing call already began.
+        prefetchRelays(id)
         val admission=RtcAudioSession.select(api,id)
+        CallTimeline.mark(id,CallTimeline.MEDIA_SELECTED)
         configureRelayNodes()
         check(admission.getString("call_control")=="rtc"){"Server call control required"}
-        return RtcAudioSession(context,admission,api,false,pcmForCall?.invoke(id),additionalRelaySources=RelayRepository.resolveForCall(context,admission.getJSONObject("binding").getString("owner_id"),id,currentNodeId=relayNodeId,nodeServers=RelayRepository.servers(admission.getJSONArray("ice_servers"))),forceRelay=com.callagent.host.BuildConfig.FORCE_RTC_RELAY,currentRelayNodeId=relayNodeId,onReady={report(id)},
+        return RtcAudioSession(context,admission,api,false,pcmForCall?.invoke(id),additionalRelaySources=RelayRepository.resolveForCall(context,admission.getJSONObject("binding").getString("owner_id"),id,currentNodeId=relayNodeId,nodeServers=RelayRepository.servers(admission.getJSONArray("ice_servers"))),forceRelay=com.callagent.host.BuildConfig.FORCE_RTC_RELAY,currentRelayNodeId=relayNodeId,signalBase=controlBase(),onReady={report(id)},
             onLog={line->com.callagent.host.data.HostRunLog.add("MEDIA",line.substringAfter("call_id=").let{"call=${it.take(8)} ${line.substringAfter(" event=","")}"})},
             onFailure={reason->handleMediaFailure(id,reason)})
     }
@@ -365,7 +397,7 @@ internal class RtcCallEngine(
                 }
             }
             fail(id,reason)
-            runCatching{control.operation(id,"hangup")}
+            runCatching{control.operation(id,"hangup",revision=knownRevision(id))}
         }}
     }
     private fun fail(id:String,reason:String){
@@ -400,16 +432,19 @@ internal class RtcCallEngine(
     }
 
     override fun dial(serverCallId:String,destination:String) = controlAction {
+        CallTimeline.mark(serverCallId,CallTimeline.DIAL_REQUESTED)
         store(serverCallId,control.get(serverCallId))
         startMedia(serverCallId)
         try {
-            store(serverCallId,control.operation(serverCallId,"start"))
+            store(serverCallId,control.operation(serverCallId,"start",revision=knownRevision(serverCallId)))
             report(serverCallId)
             wake()
         } catch (error: Throwable) { fail(serverCallId,"dial_setup_failed"); throw error }
     }
     override fun answer(callId:String) = controlAction {
-        store(callId,control.operation(callId,"accept"))
+        CallTimeline.mark(callId,CallTimeline.ANSWER_TAPPED)
+        store(callId,control.operation(callId,"accept",revision=knownRevision(callId)))
+        CallTimeline.mark(callId,CallTimeline.ACCEPT_COMMITTED)
         try { startMedia(callId); wake() }
         catch (error: Throwable) { fail(callId,"answer_setup_failed"); throw error }
     }
@@ -418,13 +453,15 @@ internal class RtcCallEngine(
         // decide it; it stays ringing on the server until the gateway does, so
         // this phone stops at once on its own.
         if (reason == CallRejection.DECLINED_BY_USER && declinesEverywhere(callId)) {
-            try { store(callId,control.operation(callId,"decline_all"));endLocally(callId,"declined") }
+            try { store(callId,control.operation(callId,"decline_all",revision=knownRevision(callId)));endLocally(callId,"declined") }
             catch (error: Throwable) { fail(callId,"local_reject_unconfirmed"); throw error }
             return@controlAction
         }
-        try { store(callId,control.operation(callId,"reject"));report(callId) }
+        try { store(callId,control.operation(callId,"reject",revision=knownRevision(callId)));report(callId) }
         catch (error: Throwable) { fail(callId,"local_reject_unconfirmed"); throw error }
     }
+    /** The state_revision of the newest snapshot of [id] in hand, saving a read before an operation. */
+    private fun knownRevision(id:String):Long?=snapshots[id]?.optLong("state_revision")?.takeIf{it>0}
     override fun declinesEverywhere(callId:String)=snapshots[callId]?.optBoolean("global_decline")==true
     /** Ends a call here only; later snapshots never bring it back. */
     private fun endLocally(id:String,reason:String){
@@ -443,7 +480,7 @@ internal class RtcCallEngine(
     }
     override fun hangup(callId:String) = controlAction {
         media[callId]?.enableAudio(false)
-        try { store(callId,control.operation(callId,"hangup"));report(callId) }
+        try { store(callId,control.operation(callId,"hangup",revision=knownRevision(callId)));report(callId) }
         catch (error: Throwable) { fail(callId,"local_hangup_unconfirmed"); throw error }
     }
     override fun sendDtmf(callId:String,digits:String)=checkNotNull(media[callId]).sendDtmf(digits)
@@ -495,6 +532,11 @@ internal class RtcCallEngine(
          * radio and, through the signaling lease, the CPU awake for nothing.
          * A network change or a wake hint still polls at once.
          */
+        /** Whether this node's requests should skip its control socket: idle,
+         * and woken by push (a push-sleep beat or reception v2). */
+        internal fun controlSleepWanted(closed: Boolean, liveCall: Boolean, sleepy: Boolean, receptionV2: Boolean, pushReady: Boolean): Boolean =
+            !closed && !liveCall && pushReady && (sleepy || receptionV2)
+
         internal fun idlePollDelay(live: Boolean, wakeChannelLive: Boolean, pushReady: Boolean, failedPolls: Int = 0): Long {
             if (live) return LIVE_POLL_MS
             val base = when {
@@ -506,12 +548,14 @@ internal class RtcCallEngine(
         }
     }
     override fun close(){
-        relayPrefetches.values.forEach{it.cancel(true)};relayPrefetches.clear();relayPrefetch.shutdownNow()
+        relayPrefetches.values.forEach{it.cancel(true)};relayPrefetches.clear();relayPrefetch.shutdownNow();nativePrewarm.shutdownNow()
         if(!closed.compareAndSet(false,true))return
         polling.close()
         synchronized(budgetGuard) { activeBudgets.forEach { it.close() }; activeBudgets.clear() }
         if (recoveryArmed) { recoveryArmed = false; RtcFailureRecovery.cancel(context) }
         if (sleepyActive) { sleepyActive = false; RtcSleepyListening.cancel(context) }
+        NodeControlSocket.unlisten(socketOwner)
+        runCatching(controlBase).getOrNull()?.let { NodeControlSocket.sleep(it, false) }
         wakeLease.close()
         com.callagent.host.mesh.NodeMonitor.maintain(context, force = true)
         if (networkRegistered) runCatching { connectivity.unregisterNetworkCallback(networkCallback) }

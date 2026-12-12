@@ -27,6 +27,15 @@ class HostBackgroundPolicyTest {
     }
 
     @Test
+    fun pushCoveredNodesAreNotHeldOpenAsAWakeChannel() {
+        // The listened control socket is never idle-closed and pings every
+        // 25 s; with push covering the node it must be left to close.
+        assertTrue(HostBackgroundPolicy.listenToControlSocket(controlSocketLive = true, pushCovers = false))
+        assertFalse(HostBackgroundPolicy.listenToControlSocket(controlSocketLive = true, pushCovers = true))
+        assertFalse(HostBackgroundPolicy.listenToControlSocket(controlSocketLive = false, pushCovers = false))
+    }
+
+    @Test
     fun restoreAndAutomaticStartAreBoundToThePairedSessionAndVisibleActivity() {
         assertFalse(HostBackgroundPolicy.DEFAULT_ENABLED)
         assertFalse(HostBackgroundPolicy.shouldRestore(HostBackgroundPolicy.DEFAULT_ENABLED, pairedClient = true))

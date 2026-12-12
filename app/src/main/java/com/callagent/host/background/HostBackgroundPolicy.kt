@@ -12,6 +12,14 @@ internal object HostBackgroundPolicy {
     const val INITIAL_BACKOFF_MS = 1_000L
     const val MAX_BACKOFF_MS = 5 * 60_000L
 
+    /**
+     * Whether the service holds the node's control socket open as its wake
+     * channel. Not when push covers the node: the socket would only add its
+     * 25 s pings, each waking a sleeping phone. A live call listens on it
+     * from the call engine instead.
+     */
+    fun listenToControlSocket(controlSocketLive: Boolean, pushCovers: Boolean): Boolean = controlSocketLive && !pushCovers
+
     /** With push from a reception v2 node, HTTPS only backs up a lost wake-up. */
     const val PUSH_COVERED_SYNC_MS = 15 * 60_000L
 

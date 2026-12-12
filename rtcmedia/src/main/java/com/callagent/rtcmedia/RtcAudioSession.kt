@@ -32,8 +32,12 @@ class RtcAudioSession(
     private val onLog: (String) -> Unit = {},
     private val forceRelay: Boolean = false,
     private val additionalRelaySources: List<RelaySource> = emptyList(),
-    currentRelayNodeId:String?=null
+    currentRelayNodeId:String?=null,
+    /** The node's API base, to wait on its leg changes (long-poll or notices) when it offers that. */
+    signalBase:String?=null
 ) : AutoCloseable {
+    /** The node takes queued ICE in one batch (rtc_signal_batch_v1); off once it refuses one. */
+    private var batchCandidates=CandidateBatch.supported(signalBase)
     private val callControl = admission.optString("call_control", "sip")
     private val binding = admission.getJSONObject("binding")
     val callId: String = binding.getString("call_id")
@@ -71,7 +75,8 @@ class RtcAudioSession(
     val isClosed: Boolean get() = peerSlot.isClosed
     private var descriptionApplied=false
     private var readyReported=false
-    private var revision=1L
+    /** Known before the first read when the node's admission names it: the offer then needs no read. */
+    private var revision=initialRevision(admission)
     private var highestSequence=0L
     private val consumedSequences=hashSetOf<Long>()
     private data class PendingIce(val ice:JSONObject?,val operationId:String=UUID.randomUUID().toString(),val queuedAt:Long=System.nanoTime())
@@ -82,6 +87,12 @@ class RtcAudioSession(
     private var disconnectedAt=0L
     private var lastStats=0L
     private var lastPoll=0L
+    /** Highest revision READ from the leg; ACKs of our own commands never raise it. */
+    private val readRevision=java.util.concurrent.atomic.AtomicLong()
+    /** Connected with nothing left to send: the timer's 2 s reads are enough and long-polls pause. */
+    @Volatile private var steady=false
+    private val wake=LegWake(signalBase,api,legId,readRevision::get,{ if(gateway) null else cellularActive },
+        { peerSlot.isClosed || failed.get() },{ steady }) { result -> runCatching { worker.execute { poll(result,force=true) } }; Unit }
     private var generation=1
     private val media=MediaIntent(peerSlot::tryInstall,{ if(peerSlot.isClosed) null else peerSlot.get() },NativePeer::mute,NativePeer::enableAudio)
     private var everConnected=false
@@ -90,7 +101,21 @@ class RtcAudioSession(
         /** Longer than any ring: an incoming call expires 25 s after it is offered. */
         private const val UNUSED_PREPARATION_SECONDS=45L
         fun isAvailable(context:Context)=NativePeer.isAvailable(context)
+        /** Builds the next call's native audio stack while an incoming call rings.
+         * Nothing is selected or signaled: the 30 s negotiation starts only at answer. */
+        fun prewarm(context:Context)=NativePeer.prewarm(context)
         fun select(api:MediaApi,callId:String):JSONObject = api.request("POST","/calls/$callId/media",JSONObject().put("media_transport","webrtc"))
+        /** The leg's signaling revision from the admission, or 0 when an older node leaves it out. */
+        /**
+         * What the session may count as read once its offer is committed. The
+         * offer needs the exact revision, so an ACK one past it means nothing
+         * else committed since the state it started from (a fresh leg from the
+         * admission, or a read): there is nothing to read up to the ACK, and the
+         * first wait can ask for what comes after it instead of re-reading.
+         */
+        internal fun readAfterOffer(offeredAt:Long,ack:Long,admitted:Boolean,read:Long):Long =
+            if(ack==offeredAt+1 && (admitted || read>=offeredAt))maxOf(read,ack) else read
+        internal fun initialRevision(admission:JSONObject):Long=admission.optLong("revision",0L).takeIf{it>0}?:0L
     }
     private val prepared=AtomicBoolean()
     private var pendingOffer:String?=null
@@ -137,68 +162,44 @@ class RtcAudioSession(
                 checkNotNull(peer)
                 startedAt=System.nanoTime()
                 if(!gateway){
-                    refresh()
+                    // An older node's admission has no revision: read it first.
+                    val admitted=revision>=1
+                    if(!admitted)refresh()
+                    val offeredAt=revision
                     send("offer",checkNotNull(pendingOffer))
+                    readRevision.set(readAfterOffer(offeredAt,revision,admitted,readRevision.get()))
                     pendingOffer=null
                     event("offer_sent prepared_ms=${TimeUnit.NANOSECONDS.toMillis(startedAt-preparedAt)}")
                 }
-                if(!peerSlot.isClosed)worker.scheduleWithFixedDelay(::poll,0,250,TimeUnit.MILLISECONDS)
+                if(!peerSlot.isClosed){
+                    worker.scheduleWithFixedDelay({poll(null,force=false)},0,250,TimeUnit.MILLISECONDS)
+                    if(wake.mode!=LegWake.Mode.POLL)event("leg_wake mode=${wake.mode.name.lowercase()}")
+                    wake.start()
+                }
             }catch(_:Throwable){fail("native_or_offer_setup_failed")}
         }
     }
-    private fun poll() {
+    /**
+     * Applies a leg read and moves local signaling along. The 250 ms timer
+     * calls it with nothing supplied and reads only when [LegWake] says a read
+     * is due; a long-polled read arrives as [supplied]; a notice forces a read.
+     * Reads may land out of order: signals are applied once each by sequence,
+     * and revision and cellular_active never step back.
+     */
+    private fun poll(supplied:JSONObject?,force:Boolean) {
         if(peerSlot.isClosed)return
         val now=System.nanoTime()
         // A host's call is up only once the gateway reports cellular audio,
         // so keep polling briskly until then.
-        if(isConnected && (gateway || cellularActive) && outgoingIce.isEmpty() && peer?.hasQueuedCandidates!=true && localEndQueued && now-lastPoll<2_000_000_000L)return
-        lastPoll=now
+        steady=isConnected && (gateway || cellularActive) && outgoingIce.isEmpty() && peer?.hasQueuedCandidates!=true && localEndQueued
+        if(supplied==null && !force && steady && now-lastPoll<2_000_000_000L)return
         try {
-            val result=refresh()
-            val state=result.getJSONObject("state")
-            val snapshot=state.getJSONObject("snapshot")
-            if(snapshot.getString("phase")=="closed"){fail("server_authorization_closed");return}
-            check(snapshot.getJSONObject("binding").getString("leg_id")==legId)
-            check(snapshot.getJSONObject("binding").getString("call_id")==callId)
-            generation=snapshot.getInt("generation")
-            check(generation==1){"unsupported_remote_restart"}
-            // The durable relay intentionally expires SDP/ICE replay after 15s.
-            // An already connected native peer retains the applied generation;
-            // it only needs fresh authorization, not stale SDP replay. A new or
-            // disconnected peer cannot reconstruct that generation from gaps.
-            if (!state.getBoolean("replay_complete")) {
-                check(descriptionApplied && peer?.isConnected == true) { "remote_replay_expired_before_connection" }
+            val result=when{
+                supplied!=null -> absorb(supplied)
+                force || wake.readDue(now,lastSuccessfulRead) -> {lastPoll=now;refresh()}
+                else -> null
             }
-            val signals=state.optJSONArray("signals") ?: org.json.JSONArray()
-            for(i in 0 until signals.length()){
-                val signal=signals.getJSONObject(i);val sequence=signal.getLong("sequence")
-                if(sequence in consumedSequences)continue
-                check(signal.getString("sender_id")==remoteId && signal.getString("recipient_id")==selfId && signal.getInt("generation")==generation)
-                when(signal.getString("kind")){
-                    "offer" -> {
-                        check(gateway && !descriptionApplied)
-                        descriptionApplied=true
-                        val answer=checkNotNull(peer).answer(signal.getString("sdp"))
-                        // Gathering may run while the other endpoint renews authority.
-                        refresh();send("answer",answer)
-                    }
-                    "answer" -> {
-                        check(!gateway && !descriptionApplied)
-                        descriptionApplied=true;checkNotNull(peer).remoteAnswer(signal.getString("sdp"));event("answer_applied")
-                    }
-                    "candidate" -> {
-                        check(descriptionApplied && !remoteEndSeen)
-                        val ice=signal.getJSONObject("ice")
-                        checkNotNull(peer).remoteCandidate(ice.getString("sdp_mid"),ice.getInt("sdp_mline_index"),ice.getString("candidate"))
-                    }
-                    "end_of_candidates" -> { check(descriptionApplied); remoteEndSeen=true }
-                    "close" -> {fail("remote_closed");return}
-                    else -> error("unsupported_signal")
-                }
-                highestSequence=sequence
-                consumedSequences.add(sequence)
-                check(consumedSequences.size<=132)
-            }
+            if(result!=null && !applyRead(result))return
             // Apply remote SDP before a burst of local ICE POSTs can delay it.
             flushCandidates()
             val connected=peer?.isConnected==true
@@ -216,12 +217,67 @@ class RtcAudioSession(
             else if(System.nanoTime()-lastSuccessfulRead>10_000_000_000L)fail("signal_unavailable")
         }catch(_:Throwable){fail("media_signal_or_native_failure")}
     }
+    /** Applies one leg read; false once the session has failed or closed. */
+    private fun applyRead(result:JSONObject):Boolean {
+        val state=result.getJSONObject("state")
+        val snapshot=state.getJSONObject("snapshot")
+        if(snapshot.getString("phase")=="closed"){fail("server_authorization_closed");return false}
+        check(snapshot.getJSONObject("binding").getString("leg_id")==legId)
+        check(snapshot.getJSONObject("binding").getString("call_id")==callId)
+        generation=snapshot.getInt("generation")
+        check(generation==1){"unsupported_remote_restart"}
+        // The durable relay intentionally expires SDP/ICE replay after 15s.
+        // An already connected native peer retains the applied generation;
+        // it only needs fresh authorization, not stale SDP replay. A new or
+        // disconnected peer cannot reconstruct that generation from gaps.
+        if (!state.getBoolean("replay_complete")) {
+            check(descriptionApplied && peer?.isConnected == true) { "remote_replay_expired_before_connection" }
+        }
+        val signals=state.optJSONArray("signals") ?: org.json.JSONArray()
+        for(i in 0 until signals.length()){
+            val signal=signals.getJSONObject(i);val sequence=signal.getLong("sequence")
+            if(sequence in consumedSequences)continue
+            check(signal.getString("sender_id")==remoteId && signal.getString("recipient_id")==selfId && signal.getInt("generation")==generation)
+            when(signal.getString("kind")){
+                "offer" -> {
+                    check(gateway && !descriptionApplied)
+                    descriptionApplied=true
+                    event("offer_received")
+                    val answer=checkNotNull(peer).answer(signal.getString("sdp"))
+                    // Gathering may run while the other endpoint renews authority.
+                    refresh();send("answer",answer)
+                }
+                "answer" -> {
+                    check(!gateway && !descriptionApplied)
+                    descriptionApplied=true;checkNotNull(peer).remoteAnswer(signal.getString("sdp"));event("answer_applied")
+                }
+                "candidate" -> {
+                    check(descriptionApplied && !remoteEndSeen)
+                    val ice=signal.getJSONObject("ice")
+                    checkNotNull(peer).remoteCandidate(ice.getString("sdp_mid"),ice.getInt("sdp_mline_index"),ice.getString("candidate"))
+                }
+                "end_of_candidates" -> { check(descriptionApplied); remoteEndSeen=true }
+                "close" -> {fail("remote_closed");return false}
+                else -> error("unsupported_signal")
+            }
+            highestSequence=sequence
+            consumedSequences.add(sequence)
+            check(consumedSequences.size<=132)
+        }
+        return true
+    }
     private var lastSuccessfulRead=System.nanoTime()
-    private fun refresh():JSONObject {
-        val result=api.request("GET","/rtc/legs/$legId",null)
+    private fun refresh():JSONObject = absorb(api.request("GET","/rtc/legs/$legId",null))
+    /** Takes a read's revision and cellular_active. A long-polled read can land
+     * after a newer one, so neither steps back. */
+    private fun absorb(result:JSONObject):JSONObject {
         val snapshot=result.getJSONObject("state").getJSONObject("snapshot")
-        revision=snapshot.getLong("revision")
-        cellularActive=result.getBoolean("cellular_active")
+        val read=snapshot.getLong("revision")
+        readRevision.accumulateAndGet(read,::maxOf)
+        if(read>revision)revision=read
+        val active=result.getBoolean("cellular_active")
+        if(active&&!cellularActive&&!gateway)event("cellular_active_seen")
+        if(active)cellularActive=true
         lastSuccessfulRead=System.nanoTime()
         return result
     }
@@ -231,12 +287,29 @@ class RtcAudioSession(
         for(candidate in batch.candidates)outgoingIce.add(PendingIce(JSONObject()
             .put("candidate",candidate.sdp).put("sdp_mid",candidate.sdpMid).put("sdp_mline_index",candidate.sdpMLineIndex)))
         if(batch.complete && !localEndQueued){localEndQueued=true;outgoingIce.add(PendingIce(null))}
+        if(batchCandidates && outgoingIce.size>1 && sendBatch())return
         repeat(8){
             val item=outgoingIce.peek()?:return
             check(System.nanoTime()-item.queuedAt<10_000_000_000L){"candidate_delivery_timeout"}
             send(if(item.ice==null)"end_of_candidates" else "candidate",ice=item.ice,operationId=item.operationId)
             outgoingIce.remove()
         }
+    }
+    /** Sends the head of the ICE queue as one batch; false if the node refused the frame. */
+    private fun sendBatch():Boolean{
+        val items=CandidateBatch.take(outgoingIce.map{CandidateBatch.Item(it.operationId,it.ice)})
+        for(item in outgoingIce.take(items.size))check(System.nanoTime()-item.queuedAt<10_000_000_000L){"candidate_delivery_timeout"}
+        try{
+            val response=api.request("POST","/rtc/legs/$legId",CandidateBatch.frame(callId,legId,attemptId,generation,items))
+            revision=maxOf(revision,response.getJSONObject("ack").getLong("revision"))
+        }catch(failure:MediaApiException){
+            // The node advertised batches but refuses this frame: trickle one by one from now on.
+            if(failure.status!=400)throw failure
+            batchCandidates=false;event("candidate_batch_refused");return false
+        }
+        repeat(items.size){outgoingIce.remove()}
+        if(items.last().ice==null)event("end_of_candidates_committed")
+        return true
     }
     private fun send(kind:String,sdp:String?=null,ice:JSONObject?=null,operationId:String=UUID.randomUUID().toString()){
         val exactRevision=kind in setOf("offer","answer","restart")
@@ -273,6 +346,7 @@ class RtcAudioSession(
         if(event.startsWith("stats "))Regex("relay_sources=([^ ]+)").find(event)?.groupValues?.get(1)?.let{RelayStatus.record(context,callId,it)}
         val line="media=webrtc call_control=$callControl call_id=$callId leg_id=$legId role=${if(gateway)"gateway" else "host"} event=$event"
         Log.i("GsmRtc",line);onLog(line)
+        CallTimeline.stageForEvent(event)?.let{CallTimeline.mark(callId,it)}
     }
     /** Explains a failed forced-relay call that never produced a local candidate.
      * Reported on failure only: during setup, TURN candidates may still be arriving. */
@@ -295,6 +369,7 @@ class RtcAudioSession(
 
     private fun close(notifyPeer:Boolean){
         if(!peerSlot.close())return
+        wake.close()
         connectionLatch.countDown();RelayStatus.clear(callId)
         unusedExpiry?.cancel(false)
         if(notifyPeer)runCatching{worker.execute {runCatching{send("close")}}}
