@@ -166,7 +166,7 @@ class HostBackgroundService : Service() {
         if (scheduler.isShutdown) return
         val pushCovered = pushCovers(runCatching { sessionStore.read() }.getOrNull())
         val delay = HostBackgroundPolicy.syncDelay(socketLive, syncFailures,
-            com.callagent.host.BuildConfig.STANDBY_EXPERIMENTS, com.callagent.host.network.NetworkEnvironment.stable, pushCovered)
+            com.callagent.host.network.NetworkEnvironment.stable, pushCovered)
         scheduler.schedule({
             try {
                 if (isOptedInAndPaired()) {

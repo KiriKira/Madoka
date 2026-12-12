@@ -29,11 +29,9 @@
 | `standbyMetadataMs` | 300000 | 网关/SIM 缓存间隔；回退 30000 |
 | `standbySmsLiveMs` | 120000 | WSS 活跃时短信兜底；回退 30000 |
 | `standbyNodeHealthMs` | 120000 | 后台健康探测间隔；回退 15000 |
-| `standbyFailureBackoff` | true | 短信失败退避；可单独关闭 |
-| `standbySlowRtc` | false | 未验收的慢速空闲 RTC 试验 |
 | `standbyServerPingOnly` | false | 未验收的单侧主动心跳试验 |
 
-原 `standbyExperiments` 属性保留以兼容已有构建调用，新的生产策略不再依赖它。通话中 750ms 轮询、15s 失联判定与服务端 20s 控制租约保持原语义。复用 HttpURLConnection 原有网络栈，未在没有连接复用测量依据时更换 HTTP 实现。
+`standbyExperiments`、`standbyFailureBackoff`、`standbySlowRtc` 已移除：失败退避始终开启，慢速空闲 RTC 试验删除；构建时传入这些属性不再有任何效果。通话中 750ms 轮询、15s 失联判定与服务端 20s 控制租约保持原语义。复用 HttpURLConnection 原有网络栈，未在没有连接复用测量依据时更换 HTTP 实现。
 
 ## 测试范围与现实验收
 

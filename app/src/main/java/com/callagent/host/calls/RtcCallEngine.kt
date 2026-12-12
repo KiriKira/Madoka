@@ -540,8 +540,8 @@ internal class RtcCallEngine(
         internal fun idlePollDelay(live: Boolean, wakeChannelLive: Boolean, pushReady: Boolean, failedPolls: Int = 0): Long {
             if (live) return LIVE_POLL_MS
             val base = when {
-                wakeChannelLive -> if (pushReady) IDLE_POLL_WITH_PUSH_MS else if (com.callagent.host.BuildConfig.STANDBY_SLOW_RTC) 12_000L else IDLE_POLL_MS
-                else -> if (pushReady) IDLE_POLL_WITH_PUSH_WITHOUT_WAKE_MS else if (com.callagent.host.BuildConfig.STANDBY_SLOW_RTC) 5_000L else IDLE_POLL_WITHOUT_WAKE_MS
+                wakeChannelLive -> if (pushReady) IDLE_POLL_WITH_PUSH_MS else IDLE_POLL_MS
+                else -> if (pushReady) IDLE_POLL_WITH_PUSH_WITHOUT_WAKE_MS else IDLE_POLL_WITHOUT_WAKE_MS
             }
             if (failedPolls <= 0) return base
             return (base shl failedPolls.coerceAtMost(5)).coerceAtMost(maxOf(base, FAILED_POLL_MAX_MS))

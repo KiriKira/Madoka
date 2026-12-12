@@ -1318,14 +1318,14 @@ class MainActivity : AppCompatActivity() {
                         renderCurrentScreen()
                     }.setNegativeButton("取消", null).show()
             }).apply { id = R.id.settings_sleepy_listening })
-        content.addView(HostUi.tile(this, HostUi.Position.MIDDLE, "故障退避省电（试验）",
+        content.addView(HostUi.tile(this, HostUi.Position.MIDDLE, "故障退避省电",
             summary = if (com.callagent.host.calls.StandbyPowerPolicy.releaseDuringFailure(this)) "已开启" else "已关闭",
             icon = R.drawable.ic_ui_refresh,
             onClick = {
                 val enabled = com.callagent.host.calls.StandbyPowerPolicy.releaseDuringFailure(this)
                 MaterialAlertDialogBuilder(this).setTitle("故障退避省电")
                     .setMessage("连续连接失败且无通话时释放空闲信令锁。失败期间按 1、2、4、8 分钟、之后每 15 分钟在深睡中也会重试一次，并请系统重新检测网络；网络重新可用（例如出隧道后信号恢复）时立即重连。服务器本身恢复而网络无变化时，最迟约 15 分钟后重连，其间可能漏接来电。正常在线接听仍保留兼容锁。")
-                    .setPositiveButton(if (enabled) "关闭试验" else "启用试验") { _, _ ->
+                    .setPositiveButton(if (enabled) "关闭" else "开启") { _, _ ->
                         com.callagent.host.calls.StandbyPowerPolicy.setReleaseDuringFailure(this, !enabled)
                         renderCurrentScreen()
                     }.setNegativeButton("取消", null).show()
