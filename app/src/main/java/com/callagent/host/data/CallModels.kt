@@ -23,6 +23,10 @@ data class RemoteCall(
     override fun toString(): String = "RemoteCall(callId=$callId, state=$state)"
 }
 
+/** Over without anyone taking it: not answered here or elsewhere, and not declined. */
+val RemoteCall.unanswered: Boolean
+    get() = state == "ended" && answeredAt == null && reason != "answered_elsewhere" && reason != "declined"
+
 fun RemoteCall.localTerminalNotice(): String? = when {
     state != "ended" -> null
     reason == "answered_elsewhere" -> "另一台主机已接听此来电。"

@@ -826,7 +826,8 @@ class PairedUiFixture(SMOKE_MODULE.Smoke):
             self.record("fixture_active_call_ui", "fail", detail)
             raise RuntimeError(detail) from exc
         self.record("fixture_active_call_ui", "pass",
-                    "saved synthetic outgoing, active controls, keypad, and incoming screens without activating call controls")
+                    "saved synthetic outgoing, active controls, keypad, and incoming screens without activating call controls; "
+                    "an ended call left Madoka in the background and a ringing one lit the dark screen")
 
     def run_fixture(self) -> None:
         self.command(["wait-for-device"], timeout=self.smoke_module.ADB_TIMEOUT_SECONDS,

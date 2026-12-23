@@ -22,6 +22,7 @@ object HostNotificationChannels {
     const val INCOMING_CALLS = "incoming-calls-v2"
     const val ONGOING_CALLS = "ongoing-calls"
     const val CALL_ALERTS = "call-alerts"
+    const val MISSED_CALLS = "missed-calls"
     const val GROUP_INBOUND_SMS = "com.callagent.host.INBOUND_SMS"
 
     private val RETIRED = listOf("host-background-service", "call_signaling", "host-inbound-sms", "remote_calls",
@@ -70,6 +71,13 @@ object HostNotificationChannels {
             NotificationChannel(CALL_ALERTS, "来电提醒", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "有来电但暂时连不上服务器、无法接听时提醒。"
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setShowBadge(true)
+            },
+            NotificationChannel(MISSED_CALLS, "未接来电", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "来电响过但没有接到时留下号码和时间。不响铃、不振动。"
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                setSound(null, null)
+                enableVibration(false)
                 setShowBadge(true)
             },
             NotificationChannel(ONGOING_CALLS, "通话中", NotificationManager.IMPORTANCE_DEFAULT).apply {

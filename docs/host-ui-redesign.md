@@ -30,6 +30,8 @@ The screens follow the Google Phone and Google Messages apps (Material 3 Express
 - Settings opens with the old phone's state and one tile per page (服务器与节点, 已配对设备, 接收与省电, 通知与权限, 诊断), each with a one-line summary, followed by the backup entries.
 - The in-call screen has a large avatar, the call time, round 静音 / 键盘 / 听筒 toggles, a red hang-up pill, and round 拒接 / 接听 buttons for incoming calls.
 - From 600 dp on, and on a phone held sideways, the call buttons are one card. On an unfolded phone it lies where the dial pad was, level with the caller. Its keys are always open, so there is no 键盘 toggle, and 挂断 sits between 静音 and 听筒, in the same place from dialing to the end of the call. Until the other side answers the keys wait, dimmed. The SIM and the route (直连, or the relays) are small tags under the call time. Half folded, neither the caller nor the card crosses the hinge.
+- An incoming call lights the screen. Android opens the call screen itself through the notification's full-screen intent; if the phone is still dark a second later (the 全屏来电 permission is off, or the phone maker withholds it), Madoka turns the screen on, so the call waits on the lock screen with 接听 / 拒接. The screen stays lit until the ringing ends. Under Do Not Disturb only Android decides.
+- When a call is over, whoever hung up, the result stays for 1.2 s, longer (up to 6 s) when there is a reason to read, and Madoka then goes to the background. 关闭 does it at once. A failed call stays on the screen until it is closed. A call nobody took leaves a silent 未接来电 notification, unless another phone answered or declined it.
 
 ## Movement
 

@@ -7,6 +7,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.os.PowerManager;
 import android.util.Log;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -15,6 +17,7 @@ import java.lang.reflect.Field;
 import java.util.Collections;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 
 /**
  * Seeds and removes a synthetic, encrypted paired-session cache through the
@@ -86,6 +89,7 @@ public final class PairedUiFixtureInstrumentation extends Instrumentation {
         Object coordinator = coordinatorField.get(runtime);
         String callId = "synthetic-call-ui-fixture";
         String incomingId = "synthetic-call-ui-incoming-fixture";
+        String darkId = "synthetic-call-ui-dark-screen-fixture";
         final android.app.Activity[] currentActivity = new android.app.Activity[1];
         try {
             long now = System.currentTimeMillis();
@@ -139,6 +143,35 @@ public final class PairedUiFixtureInstrumentation extends Instrumentation {
             currentActivity[0] = startCallActivity(target, incomingId, true);
             requireVisibleText(automation, "来电", "+15550102003", "接听", "拒接");
             saveCallScreenshot(target, automation, "call-synthetic-incoming.png");
+            finishActivity(currentActivity[0]);
+            currentActivity[0] = null;
+
+            // Over a Madoka page, as when the call came in while the app was open.
+            android.app.Activity page = startActivitySync(new Intent(Intent.ACTION_MAIN)
+                    .setClassName(target.getPackageName(), "com.callagent.host.MainActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            currentActivity[0] = startCallActivity(target, incomingId, true);
+            requireVisibleText(automation, "来电", "+15550102003");
+            endSyntheticCall(coordinator, incomingId);
+            notifyCallUiChanged(target, incomingId);
+            requireBackground(target, automation, currentActivity[0]);
+            currentActivity[0] = null;
+            finishActivity(page);
+
+            if (!(Boolean) coordinator.getClass().getMethod("clearTerminal", String.class).invoke(coordinator, incomingId)) {
+                throw new IllegalStateException("could not clear the synthetic incoming call");
+            }
+            Object darkInvite = inviteType.getConstructor(String.class, String.class)
+                    .newInstance("synthetic-engine-dark-call-id", darkId);
+            Object darkAuthority = authorityType.getConstructor(String.class, String.class, String.class,
+                    String.class, String.class, long.class)
+                    .newInstance(darkId, "incoming", "ringing", "synthetic-sim-b",
+                            "+15550102003", System.currentTimeMillis() + 600000L);
+            if (!(Boolean) coordinator.getClass().getMethod("incomingInvite", inviteType, authorityType, long.class)
+                    .invoke(coordinator, darkInvite, darkAuthority, System.currentTimeMillis())) {
+                throw new IllegalStateException("could not prepare a synthetic call for the dark screen");
+            }
+            requireRingingLightsTheScreen(target, automation, darkId);
         } finally {
             finishActivity(currentActivity[0]);
             clearSyntheticCallState(coordinator);
@@ -154,6 +187,65 @@ public final class PairedUiFixtureInstrumentation extends Instrumentation {
             }
         });
         waitForIdleSync();
+    }
+
+    private void endSyntheticCall(Object coordinator, String callId) throws Exception {
+        coordinator.getClass().getMethod("ended", String.class, String.class).invoke(coordinator, callId, null);
+    }
+
+    /** The call screen closes by itself, and what comes back is not the Madoka page under it. */
+    private void requireBackground(Context target, UiAutomation automation, android.app.Activity call) throws Exception {
+        long deadline = System.currentTimeMillis() + 15000L;
+        String front = "unknown";
+        while (System.currentTimeMillis() < deadline) {
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            front = root == null || root.getPackageName() == null ? "unknown" : root.getPackageName().toString();
+            if (call.isFinishing() && !"unknown".equals(front) && !target.getPackageName().equals(front)) {
+                // Not just between two Madoka screens.
+                Thread.sleep(1500L);
+                root = automation.getRootInActiveWindow();
+                if (root != null && !target.getPackageName().contentEquals(String.valueOf(root.getPackageName()))) return;
+            }
+            Thread.sleep(250L);
+        }
+        throw new IllegalStateException("Madoka stayed in front after the synthetic call ended: finishing=" +
+                call.isFinishing() + " front=" + front);
+    }
+
+    /** No notification is posted here, so only Madoka's own fallback can light the screen. */
+    private void requireRingingLightsTheScreen(Context target, UiAutomation automation, String callId) throws Exception {
+        Object wake = hostClass(target.getClassLoader(), "com.callagent.host.calls.IncomingScreenWake")
+                .getField("INSTANCE").get(null);
+        Class<?> callType = hostClass(target.getClassLoader(), "com.callagent.host.calls.CallSession");
+        PowerManager power = (PowerManager) target.getSystemService(Context.POWER_SERVICE);
+        automation.grantRuntimePermission(target.getPackageName(), "android.permission.POST_NOTIFICATIONS");
+        try {
+            shell(automation, "input keyevent KEYCODE_SLEEP");
+            requireInteractive(power, false);
+            wake.getClass().getMethod("onRinging", Context.class, String.class).invoke(wake, target, callId);
+            requireInteractive(power, true);
+        } finally {
+            wake.getClass().getMethod("sync", callType).invoke(wake, (Object) null);
+            shell(automation, "input keyevent KEYCODE_WAKEUP");
+            shell(automation, "wm dismiss-keyguard");
+        }
+    }
+
+    private void requireInteractive(PowerManager power, boolean expected) throws Exception {
+        long deadline = System.currentTimeMillis() + 10000L;
+        while (power.isInteractive() != expected) {
+            if (System.currentTimeMillis() >= deadline) {
+                throw new IllegalStateException(expected ? "a ringing call left the screen dark" : "the emulator screen did not turn off");
+            }
+            Thread.sleep(100L);
+        }
+    }
+
+    private void shell(UiAutomation automation, String command) throws Exception {
+        try (InputStream output = new ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))) {
+            byte[] buffer = new byte[1024];
+            while (output.read(buffer) >= 0) { /* until the command is done */ }
+        }
     }
 
     private void clearSyntheticCallState(Object coordinator) throws Exception {
