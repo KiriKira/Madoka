@@ -2,6 +2,7 @@ package com.callagent.host.contacts
 
 import android.icu.text.Transliterator
 import android.os.Build
+import androidx.annotation.RequiresApi
 import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 
@@ -20,9 +21,11 @@ object NameKeys {
     private val syllables = ConcurrentHashMap<Char, String>()
 
     /** Android has the Han to Latin rules from 10 on; before that only the initial is known. */
-    private val transliterator: Transliterator? by lazy {
-        if (Build.VERSION.SDK_INT < 29) null
-        else runCatching { Transliterator.getInstance("Han-Latin; Lower") }.getOrNull()
+    @RequiresApi(29)
+    private object HanToLatin {
+        private val rules: Transliterator? by lazy { runCatching { Transliterator.getInstance("Han-Latin; Lower") }.getOrNull() }
+
+        fun spell(char: Char): String? = rules?.let { synchronized(it) { it.transliterate(char.toString()) } }
     }
 
     /** Works out [name]'s keys ahead of the first search, off the main thread. */
@@ -84,8 +87,8 @@ object NameKeys {
     }
 
     private fun syllable(char: Char): String = syllables.getOrPut(char) {
-        val spelled = transliterator?.let { rules -> synchronized(rules) { rules.transliterate(char.toString()) } }
-            ?.let { Normalizer.normalize(it, Normalizer.Form.NFD).replace("u\u0308", "v") }
+        val latin = if (Build.VERSION.SDK_INT >= 29) HanToLatin.spell(char) else null
+        val spelled = latin?.let { Normalizer.normalize(it, Normalizer.Form.NFD).replace("u\u0308", "v") }
             ?.filter { it in 'a'..'z' }.orEmpty()
         spelled.ifEmpty { ContactDirectory.label(char.toString()).takeIf { it != ContactDirectory.OTHER }?.lowercase().orEmpty() }
     }
