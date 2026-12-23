@@ -51,6 +51,15 @@ class ReceptionV2Test {
         assertTrue(ReceptionV2.active(context, session))
     }
 
+    @Test
+    fun thePhoneTabOnlySpeaksOfAChoiceThatIsStillOnItsWay() {
+        assertNull(ReceptionV2.describe(ReceptionV2.Status(synced = 0, pending = 0, legacy = 0)))
+        assertNull(ReceptionV2.describe(ReceptionV2.Status(synced = 3, pending = 0, legacy = 0)))
+        assertNull(ReceptionV2.describe(ReceptionV2.Status(synced = 2, pending = 0, legacy = 1)))
+        assertEquals("1 个节点的接收设置待同步（联网后自动提交，本机设置已生效）；1 个旧版节点仍按原方式保持接收。",
+            ReceptionV2.describe(ReceptionV2.Status(synced = 1, pending = 1, legacy = 1)))
+    }
+
     private fun store(session: HostSession, config: ReceptionConfig) {
         context.getSharedPreferences("host-reception-v2", Context.MODE_PRIVATE).edit()
             .putString(session.sessionInstanceId, config.encode()).commit()

@@ -7,6 +7,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Local cache of one account, or of one multi-node profile. Messages are keyed
@@ -22,6 +24,18 @@ class ClientDatabase @JvmOverloads constructor(
     private val eventCursorKey = scoped(EVENT_CURSOR_KEY)
     private val bootstrappedKey = scoped(BOOTSTRAPPED_KEY)
     private val baselineInProgressKey = scoped(BASELINE_IN_PROGRESS_KEY)
+
+    private val messageChanges = changesOf.getOrPut(databaseName) { AtomicLong() }
+
+    /**
+     * Goes up with every write to the messages, by this instance or another:
+     * the activity and the services each have their own. What was read at one
+     * revision is still what the database holds while the revision stays.
+     */
+    val messagesRevision: Long get() = messageChanges.get()
+
+    /** Only once the write is committed, or a reader could take the old messages for the new revision. */
+    private fun messagesChanged() { messageChanges.incrementAndGet() }
 
     private fun scoped(key: String) = if (nodeScope.isEmpty()) key else "$key:$nodeScope"
 
@@ -168,6 +182,7 @@ class ClientDatabase @JvmOverloads constructor(
     @Synchronized
     fun upsertRemoteMessage(message: SmsRecord) {
         upsertRemoteMessage(writableDatabase, message)
+        messagesChanged()
     }
 
     private fun upsertRemoteMessage(db: SQLiteDatabase, message: SmsRecord) {
@@ -200,6 +215,7 @@ class ClientDatabase @JvmOverloads constructor(
             put("gateway_id", task.gatewayId)
             put("idempotency_body", task.retryEnvelope().requestBody())
         })
+        messagesChanged()
     }
 
     @Synchronized
@@ -228,6 +244,7 @@ class ClientDatabase @JvmOverloads constructor(
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+            messagesChanged()
         }
     }
 
@@ -243,6 +260,7 @@ class ClientDatabase @JvmOverloads constructor(
             put("mapping_revision", moved.mappingRevision)
             put("idempotency_body", moved.requestBody())
         }, "local_id=? AND task_key=? AND server_id IS NULL AND direction='outbound'", arrayOf(localId, expectedTaskKey))
+        messagesChanged()
         return changed == 1
     }
 
@@ -252,6 +270,7 @@ class ClientDatabase @JvmOverloads constructor(
             "UPDATE messages SET status=? WHERE status=? AND server_id IS NULL",
             arrayOf(SmsStatus.UNKNOWN, SmsStatus.SUBMITTING)
         )
+        messagesChanged()
     }
 
     @Synchronized
@@ -261,6 +280,7 @@ class ClientDatabase @JvmOverloads constructor(
             put("parts_json", partsAsJson(parts))
             if (partCount != null) put("part_count", partCount)
         }, "server_id=?", arrayOf(messageId))
+        messagesChanged()
     }
 
     @Synchronized
@@ -390,6 +410,7 @@ class ClientDatabase @JvmOverloads constructor(
             return fresh
         } finally {
             db.endTransaction()
+            if (messages.isNotEmpty()) messagesChanged()
         }
     }
 
@@ -448,6 +469,7 @@ class ClientDatabase @JvmOverloads constructor(
             return RemoteEventPageResult(committed = true, newInboundNotificationIds = fresh)
         } finally {
             db.endTransaction()
+            if (messages.isNotEmpty()) messagesChanged()
         }
     }
 
@@ -627,6 +649,7 @@ class ClientDatabase @JvmOverloads constructor(
         db.delete("messages", null, null)
         db.delete("drafts", null, null)
         db.delete("sync_state", null, null)
+        messagesChanged()
     }
 
     private fun findByServerId(db: SQLiteDatabase, serverId: String): SmsRecord? = db.query(
@@ -687,6 +710,8 @@ class ClientDatabase @JvmOverloads constructor(
         const val BACKGROUND_SMS_PENDING_KEY = "background_sms_pending_alerts"
         const val GATEWAY_SCOPE_KEY = "gateway_state_node"
         const val SIMS_SCOPE_KEY = "sim_lines_node"
+        /** Message writes of this process, by database name. */
+        val changesOf = ConcurrentHashMap<String, AtomicLong>()
     }
 
     private fun Cursor.toSimLine() = SimLine(

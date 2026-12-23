@@ -68,7 +68,7 @@
 2. 通过标准：
    - SQL 里 H1、H2 的 `device_reception` 都是 `version=2, incoming_enabled=true, sms_enabled=true`。
    - 诊断导出里节点模式是 `push`。
-   - 通话页显示“接收设置已同步到 1 个节点”。
+   - 通话页没有“接收设置待同步”的提示（同步完成后不再显示任何文字）。
 
 ## A. 推送模式下的来电
 

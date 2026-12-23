@@ -138,11 +138,11 @@ internal object ReceptionV2 {
         return nodes
     }
 
-    /** One line for the call panel, or null when no node offers reception v2. */
+    /** One line for the call panel while a choice has yet to reach a node; null when there is nothing to tell. */
     fun describe(status: Status): String? {
-        if (status.synced + status.pending == 0) return null
+        if (status.pending == 0) return null
         val parts = buildList {
-            add(if (status.pending == 0) "接收设置已同步到 ${status.synced} 个节点" else "${status.pending} 个节点的接收设置待同步（联网后自动提交，本机设置已生效）")
+            add("${status.pending} 个节点的接收设置待同步（联网后自动提交，本机设置已生效）")
             if (status.legacy > 0) add("${status.legacy} 个旧版节点仍按原方式保持接收")
         }
         return parts.joinToString("；") + "。"

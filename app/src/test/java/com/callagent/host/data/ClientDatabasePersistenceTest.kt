@@ -244,6 +244,39 @@ class ClientDatabasePersistenceTest {
         assertTrue(second.loadPendingTasks().isEmpty())
     }
 
+    @Test
+    fun everyWriteToTheMessagesIsSeenByEveryInstance() {
+        val name = testDatabaseName()
+        val reader = openDatabase(name)
+        val writer = openDatabase(name)
+        val other = openDatabase(testDatabaseName())
+        val task = task(localId = "local-1", key = "key-1")
+        val writes = listOf<Pair<String, () -> Unit>>(
+            "insert" to { writer.insertOutbound(task) },
+            "status" to { writer.updateTask(task.localId, SmsStatus.UNKNOWN) },
+            "move" to { writer.moveTask(task.localId, "key-1", task.copy(idempotencyKey = "key-2").retryEnvelope()) },
+            "restart" to { writer.markInterruptedSubmissionsUnknown() },
+            "message" to { writer.upsertRemoteMessage(remoteMessage("one")) },
+            "remote status" to { writer.updateRemoteStatus("one", SmsStatus.DELIVERED, emptyList(), 1) },
+            "snapshot" to { writer.applyRemoteSnapshotPage(listOf(remoteMessage("two"))) },
+            "events" to { writer.applyRemoteEventPage(listOf(remoteMessage("three")), null, "cursor") },
+            "clear" to { writer.clearAll() },
+        )
+        val untouched = other.messagesRevision
+        writes.forEach { (what, write) ->
+            val before = reader.messagesRevision
+            write()
+            assertTrue(what, reader.messagesRevision > before)
+        }
+        assertEquals("another account's messages did not change", untouched, other.messagesRevision)
+
+        val before = reader.messagesRevision
+        reader.loadMessages(null)
+        writer.saveSyncStateValue("key", "value")
+        writer.applyRemoteEventPage(emptyList(), null, "later")
+        assertEquals("reading and bookkeeping change no message", before, reader.messagesRevision)
+    }
+
     private fun openDatabase(name: String): ClientDatabase = ClientDatabase(context, name).also {
         databaseNames += name
         openDatabases += it
