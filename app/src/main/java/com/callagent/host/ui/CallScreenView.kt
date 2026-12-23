@@ -24,10 +24,13 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.R as MaterialR
 
 /**
- * The call screen. Who is calling stands above the buttons on a folded phone
- * and beside them on an unfolded one, where the buttons keep to the edge the
- * dial pad was last left at: the same hand holds the phone. Half folded on a
- * table, the caller is on the upright half and the buttons on the flat one.
+ * The call screen. On a folded phone who is calling stands above the buttons.
+ *
+ * With more room the buttons are one card. On an unfolded phone it is where
+ * the dial pad was last left, at the left or the right edge: the hand that
+ * dialed is already there. Its keys are always open, and hanging up stays in
+ * one place from dialing to the end of the call. Held upright, the card is
+ * under the caller; half folded on a table, it is on the flat half.
  *
  * It is built once and [show] changes only what differs, so a tap is never
  * lost to an update and what changes can move.
@@ -43,6 +46,8 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         val buttons: Buttons,
         val waiting: Boolean = false,
         val activeSinceNanos: Long? = null,
+        /** How the sound travels: directly, or over which relay. */
+        val route: String? = null,
         val notes: List<String> = emptyList(),
         val muted: Boolean = false,
         val speaker: Boolean = false,
@@ -83,6 +88,7 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         clipToPadding = false
         addView(halo, FrameLayout.LayoutParams(dp(AVATAR_DP), dp(AVATAR_DP), Gravity.CENTER))
     }
+    private var avatarDp = AVATAR_DP
     private var pulse: ValueAnimator? = null
     private val name = label(NAME_SP, MaterialR.attr.colorOnSurface).apply {
         maxLines = 2
@@ -98,7 +104,16 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         fontFeatureSettings = "tnum"
         visibility = GONE
     }
+    /** The SIM, where the bar does not name it, and the route. */
+    private val lineTag = tag()
+    private val routeTag = tag()
+    private val tags = LinearLayout(context).apply {
+        gravity = Gravity.CENTER
+        listOf(lineTag, routeTag).forEach { addView(it, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(4), dp(2), dp(4), dp(2)) }) }
+    }
     private val notes = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    /** A call that is over before it began leaves nothing for a card to hold. */
+    private val callerClose = closeButton()
     private val caller = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
@@ -114,13 +129,16 @@ class CallScreenView(context: Context) : ViewGroup(context) {
             addView(phase)
             addView(timer, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         }, LinearLayout.LayoutParams(-1, -2))
+        addView(tags, LinearLayout.LayoutParams(-1, -2))
         addView(notes, LinearLayout.LayoutParams(-1, -2))
+        addView(callerClose, LinearLayout.LayoutParams(dp(160), dp(56)).apply { topMargin = dp(20) })
     }
 
     private val digits = label(24f, MaterialR.attr.colorOnSurface).apply {
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.START
         minHeight = dp(36)
+        setHintTextColor(HostUi.color(context, MaterialR.attr.colorOutline))
     }
     private val keys = "123456789*0#".map { digit ->
         DialPadKeyView(context, digit.toString()).apply {
@@ -132,52 +150,43 @@ class CallScreenView(context: Context) : ViewGroup(context) {
             }
         }
     }
+    private val keyGrid = GridLayout(context).apply {
+        columnCount = 3
+        useDefaultMargins = false
+        keys.forEach { key ->
+            addView(key, GridLayout.LayoutParams().apply {
+                width = 0
+                height = dp(MAX_KEY_DP)
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                setMargins(dp(6), dp(4), dp(6), dp(4))
+            })
+        }
+    }
     private val keypad = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         visibility = GONE
         addView(digits, LinearLayout.LayoutParams(-1, -2))
-        addView(GridLayout(context).apply {
-            columnCount = 3
-            useDefaultMargins = false
-            keys.forEach { key ->
-                addView(key, GridLayout.LayoutParams().apply {
-                    width = 0
-                    height = dp(MAX_KEY_DP)
-                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                    setMargins(dp(6), dp(4), dp(6), dp(4))
-                })
-            }
-        }, LinearLayout.LayoutParams(-1, -2))
+        addView(keyGrid, LinearLayout.LayoutParams(-1, -2))
     }
     private val mute = RoundButton("静音", R.drawable.call_ui_mic, TOGGLE_DP) { onMute(state?.muted != true) }
     private val keypadToggle = RoundButton("键盘", R.drawable.call_ui_keypad, TOGGLE_DP) { onKeypad(state?.keypad != true) }
     private val speaker = RoundButton("听筒", R.drawable.call_ui_speaker, TOGGLE_DP) { onSpeaker(state?.speaker != true) }
-    private val toggles = row(mute, keypadToggle, speaker)
+    /** Between the toggles: the keypad's on a folded phone, the end of the call on the card. */
+    private val cardHangUp = endButton()
+    private val cardClose = closeButton()
+    private val middle = FrameLayout(context).apply {
+        addView(keypadToggle, FrameLayout.LayoutParams(-1, -2))
+        addView(cardHangUp, FrameLayout.LayoutParams(-1, dp(TOGGLE_DP)).apply { setMargins(dp(4), dp(8), dp(4), 0) })
+        addView(cardClose, FrameLayout.LayoutParams(-1, dp(TOGGLE_DP)).apply { setMargins(dp(4), dp(8), dp(4), 0) })
+    }
+    private val toggles = row(mute, middle, speaker).apply { gravity = Gravity.TOP }
     private val answer = row(
         // Decline on the left, answer on the right, like the system incoming-call screen.
         RoundButton("拒接", R.drawable.call_ui_end, ACTION_DP, DECLINE_RED) { onDecline() },
         RoundButton("接听", R.drawable.call_ui_phone, ACTION_DP, ANSWER_GREEN) { onAnswer() },
     )
-    private val hangUp = MaterialButton(context).apply {
-        setIconResource(R.drawable.call_ui_end)
-        iconSize = dp(32)
-        iconPadding = 0
-        iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-        iconTint = ColorStateList.valueOf(Color.WHITE)
-        backgroundTintList = ColorStateList.valueOf(DECLINE_RED)
-        cornerRadius = dp(36)
-        insetTop = 0
-        insetBottom = 0
-        contentDescription = "挂断"
-        Motion.press(this)
-        setOnClickListener { onHangUp() }
-    }
-    private val close = MaterialButton(context, null, MaterialR.attr.materialButtonTonalStyle).apply {
-        text = "关闭"
-        contentDescription = "关闭"
-        cornerRadius = dp(28)
-        setOnClickListener { onClose() }
-    }
+    private val hangUp = endButton()
+    private val close = closeButton()
     private val controls = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
@@ -188,12 +197,19 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         addView(hangUp, LinearLayout.LayoutParams(dp(112), dp(HANG_UP_DP)).apply { topMargin = dp(12) })
         addView(close, LinearLayout.LayoutParams(dp(160), dp(56)).apply { topMargin = dp(12) })
     }
+    /** Lies under the buttons, and grows on its own when there are more of them. */
+    private val card = View(context).apply {
+        background = GradientDrawable().apply { cornerRadius = dp(28).toFloat(); setColor(HostUi.color(context, MaterialR.attr.colorSurfaceContainerHigh)) }
+        visibility = GONE
+    }
+    private var cardMotion: ValueAnimator? = null
     private val callerScroll = scroller(caller, Gravity.CENTER)
     private val controlsScroll = scroller(controls, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
 
     private var bars = Insets.NONE
     private val callerArea = android.graphics.Rect()
     private val controlsArea = android.graphics.Rect()
+    private val cardAt = android.graphics.Rect()
     private var barLeft = 0
     private var barTop = 0
     private var placed = false
@@ -201,6 +217,10 @@ class CallScreenView(context: Context) : ViewGroup(context) {
     private var onScreen = false
     private var overflowing = false
     private var tight = false
+    /** The buttons are on a card of their own. */
+    private var paneled = false
+    /** This call got as far as dialing or talking: the card keeps its keys until the next one. */
+    private var engaged = false
 
     private val tick = object : Runnable {
         override fun run() {
@@ -217,6 +237,7 @@ class CallScreenView(context: Context) : ViewGroup(context) {
     init {
         setBackgroundColor(HostUi.color(context, MaterialR.attr.colorSurfaceContainer))
         clipChildren = false
+        addView(card)
         addView(callerScroll)
         addView(controlsScroll)
         addView(bar)
@@ -233,8 +254,7 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         state = next
         line.text = next.line
         if (before == null || before.name != next.name || before.number != next.number) {
-            if (avatar.childCount > 1) avatar.removeViewAt(1)
-            avatar.addView(HostUi.avatar(context, next.name, next.number, AVATAR_DP), FrameLayout.LayoutParams(dp(AVATAR_DP), dp(AVATAR_DP), Gravity.CENTER))
+            paintAvatar(next)
             name.text = next.name ?: next.number
             number.text = next.number
             number.visibility = if (next.name == null) GONE else VISIBLE
@@ -252,21 +272,83 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         speaker.show(if (next.speaker) "扬声器" else "听筒", next.speaker)
         if (before?.digits != next.digits) {
             digits.text = next.digits
-            digits.contentDescription = "已发送的按键 ${next.digits}"
+            digits.contentDescription = if (next.digits.isEmpty()) null else "已发送的按键 ${next.digits}"
+            fitDigits()
         }
-        val animate = before != null
-        val typing = next.keypad && next.buttons == Buttons.TALK
-        present(keypad, typing, animate, 32f)
-        present(toggles, next.buttons == Buttons.TALK, animate, 24f)
-        present(answer, next.buttons == Buttons.ANSWER, animate, 24f)
-        present(hangUp, next.buttons == Buttons.TALK || next.buttons == Buttons.HANG_UP, animate, 24f)
-        present(close, next.buttons == Buttons.CLOSE, animate, 24f)
+        lineTag.text = next.line
+        routeTag.text = next.route.orEmpty()
+        engaged = when (next.buttons) {
+            Buttons.TALK, Buttons.HANG_UP -> true
+            Buttons.ANSWER -> false
+            Buttons.CLOSE, Buttons.NONE -> engaged && before?.number == next.number
+        }
+        arrange(before != null)
         val counting = next.buttons == Buttons.TALK && next.activeSinceNanos != null
         // A second call reuses this screen; the first one's time must not stand beside it.
         if (counting) timer.visibility = VISIBLE else if (before == null || next.activeSinceNanos == null) { timer.visibility = GONE; timer.text = "" }
         removeCallbacks(tick)
         if (counting) tick.run()
         setPulsing(next.waiting)
+    }
+
+    private fun paintAvatar(of: State) {
+        if (avatar.childCount > 1) avatar.removeViewAt(1)
+        avatar.addView(HostUi.avatar(context, of.name, of.number, avatarDp), FrameLayout.LayoutParams(dp(avatarDp), dp(avatarDp), Gravity.CENTER))
+    }
+
+    private fun setAvatarSize(size: Int) {
+        if (size == avatarDp) return
+        avatarDp = size
+        listOf(avatar, halo).forEach { it.layoutParams = it.layoutParams.apply { width = dp(size); height = dp(size) } }
+        state?.let(::paintAvatar)
+    }
+
+    /** Neither talked nor dialing any more: there is only the caller to show. */
+    private fun alone(): Boolean = paneled && !engaged && (state?.buttons == Buttons.CLOSE || state?.buttons == Buttons.NONE)
+
+    /** Which buttons there are, for the state of the call and the room. */
+    private fun arrange(animate: Boolean) {
+        val now = state ?: return
+        val talking = now.buttons == Buttons.TALK
+        val onCard = paneled && engaged
+        present(keypad, onCard || talking && now.keypad, animate, 32f)
+        present(toggles, onCard || talking, animate, 24f)
+        present(answer, now.buttons == Buttons.ANSWER, animate, 24f)
+        present(hangUp, !onCard && (talking || now.buttons == Buttons.HANG_UP), animate, 24f)
+        present(close, !paneled && now.buttons == Buttons.CLOSE, animate, 24f)
+        present(callerClose, alone() && now.buttons == Buttons.CLOSE, animate, 24f)
+        keypadToggle.visibility = if (onCard) GONE else VISIBLE
+        cardHangUp.visibility = if (onCard && now.buttons != Buttons.CLOSE) VISIBLE else GONE
+        cardClose.visibility = if (onCard && now.buttons == Buttons.CLOSE) VISIBLE else GONE
+        // On the card everything has its place from the start and waits there.
+        listOf(mute, speaker).forEach { it.enable(talking) }
+        keys.forEach { it.isEnabled = talking }
+        listOf(digits, keyGrid).forEach { it.alpha = if (talking) 1f else WAITING_ALPHA }
+        cardHangUp.isEnabled = now.buttons != Buttons.NONE
+        cardHangUp.alpha = if (cardHangUp.isEnabled) 1f else WAITING_ALPHA
+        card.visibility = if (paneled && !alone()) VISIBLE else GONE
+        controlsScroll.visibility = if (alone()) GONE else VISIBLE
+        line.visibility = if (paneled) INVISIBLE else VISIBLE
+        lineTag.visibility = if (paneled && now.line.isNotBlank()) VISIBLE else GONE
+        routeTag.visibility = if (now.route.isNullOrBlank()) GONE else VISIBLE
+    }
+
+    /** The colors of the dial pad on the page it lies on. */
+    private fun setPaneled(on: Boolean) {
+        if (on == paneled) return
+        paneled = on
+        setBackgroundColor(HostUi.color(context, if (on) MaterialR.attr.colorSurface else MaterialR.attr.colorSurfaceContainer))
+        val resting = HostUi.color(context, if (on) MaterialR.attr.colorSurfaceContainerLowest else MaterialR.attr.colorSurfaceContainerHighest)
+        listOf(mute, keypadToggle, speaker).forEach { it.resting = resting }
+        val key = ColorStateList.valueOf(HostUi.color(context, if (on) MaterialR.attr.colorSurfaceContainerLowest else MaterialR.attr.colorSurfaceContainerHigh))
+        keys.forEach { it.backgroundTintList = key }
+        listOf(lineTag, routeTag).forEach {
+            it.background = if (on) tagShape() else null
+            it.setPadding(dp(12), dp(if (on) 6 else 0), dp(12), dp(if (on) 6 else 0))
+        }
+        digits.hint = if (on) "按语音提示输入" else null
+        space()
+        arrange(false)
     }
 
     /** Gone at once and in with a small rise: nothing overlaps while the column rearranges. */
@@ -322,53 +404,92 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         val bottom = height - bars.bottom
         val hinge = fold
         val horizontal = hinge?.axis == FoldGeometry.Axis.HORIZONTAL
-        val typing = keypad.visibility == VISIBLE
         val density = resources.displayMetrics.density
         val sideBySide = (right - left) / density >= WIDE_DP || (hinge?.separating == true && !horizontal) ||
             ((bottom - top) / density < SHORT_DP && (right - left) / density >= SHORT_DP)
         val tabletop = hinge != null && hinge.separating && horizontal && hinge.startPx > top && hinge.endPx < bottom
         val column = dp(COLUMN_DP)
+        setPaneled(sideBySide || (right - left) / density >= CARD_ROOM_DP)
+        val margin = if (!paneled) 0 else dp(if ((bottom - top) / density < SHORT_DP) 12 else 24)
+        val cardWidth = if (paneled) dp(CARD_DP) else column
         when {
             tabletop -> {
                 callerArea.set(left, top + dp(BAR_DP), right, hinge!!.startPx)
-                controlsArea.set(centered(left, right, column), hinge.endPx, 0, bottom)
+                controlsArea.set(centered(left, right, cardWidth), hinge.endPx + margin, 0, bottom - margin)
                 controlsArea.right = right - (controlsArea.left - left)
             }
             sideBySide -> {
                 val inHinge = hinge != null && !horizontal && hinge.startPx > left && hinge.endPx < right
-                val leftEnd = if (inHinge) hinge!!.startPx else (left + right) / 2
-                val rightStart = if (inHinge) hinge!!.endPx else (left + right) / 2
-                // As near the edge as the dial pad, not in the middle of its half.
+                // A narrow window leaves the caller a little less than half.
+                val most = ((right - left) * 0.54f).toInt().coerceIn(minOf(dp(MIN_CARD_DP), cardWidth), cardWidth)
+                val leftEnd = if (inHinge) hinge!!.startPx - dp(8) else left + margin + most
+                val rightStart = if (inHinge) hinge!!.endPx + dp(8) else right - margin - most
+                // As near the edge as the dial pad, not in the middle of its half; under the back button only where it has to be.
                 if (padSide == DialPadPlacement.Side.LEFT) {
-                    controlsArea.set(left, top + dp(BAR_DP), minOf(left + column + dp(12), leftEnd), bottom)
-                    callerArea.set(if (inHinge && hinge!!.separating) rightStart else controlsArea.right, top + dp(BAR_DP), right, bottom)
+                    controlsArea.set(left + margin, top + dp(BAR_DP), minOf(left + margin + cardWidth, leftEnd), bottom - margin)
+                    callerArea.set(if (inHinge && hinge!!.separating) hinge.endPx else controlsArea.right, top, right, bottom)
                 } else {
-                    controlsArea.set(maxOf(right - column - dp(12), rightStart), top + dp(BAR_DP), right, bottom)
-                    callerArea.set(left, top + dp(BAR_DP), if (inHinge && hinge!!.separating) leftEnd else controlsArea.left, bottom)
+                    controlsArea.set(maxOf(right - margin - cardWidth, rightStart), top + margin, right - margin, bottom - margin)
+                    callerArea.set(left, top, if (inHinge && hinge!!.separating) hinge.startPx else controlsArea.left, bottom)
                 }
             }
             else -> {
-                val start = centered(left, right, column)
-                controlsArea.set(start, top + dp(BAR_DP), right - (start - left), bottom)
+                val start = centered(left, right, cardWidth)
+                controlsArea.set(start, top + dp(BAR_DP), right - (start - left), bottom - margin)
                 callerArea.set(left, top + dp(BAR_DP), right, bottom)
             }
         }
+        if (alone()) callerArea.set(left, top, right, bottom)
+        // Side by side while both fit whole; the names of relays can be long.
+        val tagsWidth = listOf(lineTag, routeTag).filter { it.visibility == VISIBLE }.sumOf { it.paint.measureText(it.text.toString()).toInt() + dp(34) }
+        tags.orientation = if (tagsWidth <= callerArea.width() - dp(40)) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         val stacked = !sideBySide && !tabletop
-        val room = controlsArea.height() - if (stacked) dp(CALLER_COMPACT_DP) else 0
-        setTight(typing && room < dp(CONTROLS_REST_DP + 4 * MIN_KEY_DP))
-        fitKeys(room)
+        val room = controlsArea.height() - if (stacked && typing()) compactCaller(callerArea.width()) else 0
+        val rest = if (paneled) CARD_REST_DP else CONTROLS_REST_DP
+        setTight(typing() && (room < dp(rest + 4 * MIN_KEY_DP) || paneled && controlsArea.width() < dp(NARROW_CARD_DP)))
+        fitKeys(room - dp(if (!tight) rest else if (paneled) TIGHT_CARD_REST_DP else TIGHT_CONTROLS_REST_DP))
         // Buttons that need more than that may take some of the caller's place, but the name stays.
         val nameLine = if (stacked) dp(NAME_REST_DP) + smallNameLine() else 0
         controlsScroll.measure(exactly(controlsArea.width()), atMost(controlsArea.height() - nameLine))
+        // A large font takes more than was reckoned with.
+        val over = controls.measuredHeight - room
+        if (typing() && over > 0 && fitKeys(4 * keys[0].layoutParams.height - over)) {
+            controlsScroll.measure(exactly(controlsArea.width()), atMost(controlsArea.height() - nameLine))
+        }
         if (stacked) callerArea.bottom = controlsArea.bottom - controlsScroll.measuredHeight
+        else if (paneled) {
+            // Level with the caller beside it.
+            val middle = if (tabletop) (controlsArea.top + controlsArea.bottom) / 2 else (top + bottom) / 2
+            val height = controlsScroll.measuredHeight
+            controlsArea.top = (middle - height / 2).coerceIn(controlsArea.top, maxOf(controlsArea.top, controlsArea.bottom - height))
+            controlsArea.bottom = controlsArea.top + height
+        }
         // The picture is shown where the name and the state still fit under it, above whatever the buttons take.
-        val pictured = !(typing && stacked) && callerArea.height() >= dp(PICTURED_CALLER_DP)
+        val pictured = !(typing() && !paneled) && callerArea.height() >= dp(PICTURED_CALLER_DP)
         avatar.visibility = if (pictured) VISIBLE else GONE
-        name.textSize = if (pictured) NAME_SP else SMALL_NAME_SP
+        val large = paneled && callerArea.width() >= dp(480) && callerArea.height() >= dp(480)
+        setAvatarSize(if (large) LARGE_AVATAR_DP else AVATAR_DP)
+        name.textSize = if (!pictured) SMALL_NAME_SP else if (large) LARGE_NAME_SP else NAME_SP
+        listOf(phase, timer).forEach { it.textSize = if (large) 18f else 16f }
         callerScroll.measure(exactly(callerArea.width()), exactly(callerArea.height()))
         barLeft = left
         barTop = top
         bar.measure(exactly(right - left), exactly(dp(BAR_DP)))
+    }
+
+    private fun typing(): Boolean = keypad.visibility == VISIBLE
+
+    /** The height of everything about the caller but the picture. */
+    private fun compactCaller(available: Int): Int {
+        if (!paneled) name.textSize = SMALL_NAME_SP
+        var height = caller.paddingTop + caller.paddingBottom
+        for (index in 0 until caller.childCount) {
+            val part = caller.getChildAt(index)
+            if (part === avatar || part.visibility == GONE) continue
+            part.measure(exactly(available - caller.paddingLeft - caller.paddingRight), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            height += part.measuredHeight + (part.layoutParams as LinearLayout.LayoutParams).topMargin
+        }
+        return height
     }
 
     private fun smallNameLine(): Int = android.text.TextPaint(name.paint).run {
@@ -380,42 +501,100 @@ class CallScreenView(context: Context) : ViewGroup(context) {
     private fun setTight(on: Boolean) {
         if (on == tight) return
         tight = on
-        listOf(mute, keypadToggle, speaker).forEach { it.tight(on) }
-        hangUp.layoutParams = (hangUp.layoutParams as LinearLayout.LayoutParams).apply { height = dp(if (on) 52 else HANG_UP_DP); topMargin = dp(if (on) 2 else 12) }
-        controls.setPadding(dp(12), 0, dp(12), dp(if (on) 6 else 20))
-        digits.minHeight = dp(if (on) 32 else 36)
-        digits.textSize = if (on) 20f else 24f
+        space()
     }
 
-    /** Keys as tall as is comfortable, less where the window is short. */
-    private fun fitKeys(available: Int) {
-        val size = ((available - dp(CONTROLS_REST_DP)) / 4).coerceIn(dp(MIN_KEY_DP), dp(MAX_KEY_DP))
-        if (keys[0].layoutParams.height == size) return
+    /** The distances and sizes for the present form. */
+    private fun space() {
+        listOf(mute, keypadToggle, speaker).forEach { it.tight(tight) }
+        hangUp.layoutParams = (hangUp.layoutParams as LinearLayout.LayoutParams).apply { height = dp(if (tight) 52 else HANG_UP_DP); topMargin = dp(if (tight) 2 else 12) }
+        listOf(cardHangUp, cardClose).forEach { button ->
+            button.layoutParams = (button.layoutParams as FrameLayout.LayoutParams).apply { height = dp(if (tight) 56 else TOGGLE_DP); topMargin = dp(if (tight) 2 else 8) }
+        }
+        val side = dp(if (paneled) 16 else 12)
+        val bottom = if (paneled) 12 else 20
+        controls.setPadding(side, if (paneled) dp(if (tight) 4 else 12) else 0, side, dp(if (tight) 6 else bottom))
+        digits.minHeight = dp(if (tight) 32 else 36)
+        middle.layoutParams = (middle.layoutParams as LinearLayout.LayoutParams).apply { weight = if (paneled) 1.2f else 1f }
+        fitDigits()
+    }
+
+    /** The hint is a remark, not a number. */
+    private fun fitDigits() {
+        digits.textSize = if (digits.text.isEmpty()) 14f else if (tight) 20f else 24f
+    }
+
+    /** Keys as tall as is comfortable, less where the window is short; true if they changed. */
+    private fun fitKeys(available: Int): Boolean {
+        val size = (available / 4).coerceIn(dp(MIN_KEY_DP), dp(MAX_KEY_DP))
+        if (keys[0].layoutParams.height == size) return false
+        // The digit, its letters and the padding, as large as the system font makes them.
+        val text = KEY_SP.firstOrNull { android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, it, resources.displayMetrics) * 1.5f + dp(8) <= size } ?: KEY_SP.last()
         keys.forEach { key ->
             key.minHeight = 0
             key.minimumHeight = 0
-            key.textSize = if (size < dp(46)) 20f else if (size < dp(54)) 24f else 30f
+            key.textSize = text
             key.layoutParams = key.layoutParams.apply { height = size }
         }
+        return true
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         bar.layout(barLeft, barTop, barLeft + bar.measuredWidth, barTop + bar.measuredHeight)
         val before = avatarTop()
+        val beforeX = callerScroll.left + callerScroll.width / 2
         callerScroll.layout(callerArea.left, callerArea.top, callerArea.right, callerArea.bottom)
+        clip(callerScroll, caller.measuredHeight > callerScroll.measuredHeight)
         controlsScroll.layout(controlsArea.left, controlsArea.bottom - controlsScroll.measuredHeight, controlsArea.right, controlsArea.bottom)
+        layCard(placed && !changed)
         // Where they do not all fit, the last one shows first: that is hanging up.
         val overflows = controls.measuredHeight > controlsScroll.measuredHeight
         if (overflows && !overflowing) controlsScroll.scrollTo(0, controls.measuredHeight)
+        clip(controlsScroll, overflows)
         overflowing = overflows
         // Make room gently when the buttons below grow or shrink.
         val moved = before - avatarTop()
-        if (placed && !changed && moved != 0 && Motion.enabled) {
+        val movedX = beforeX - (callerScroll.left + callerScroll.width / 2)
+        if (placed && !changed && (moved != 0 || movedX != 0) && Motion.enabled) {
             caller.animate().cancel()
             caller.translationY += moved
-            caller.animate().translationY(0f).setDuration(320L).setInterpolator(Motion.ARRIVE).start()
+            caller.translationX += movedX
+            caller.animate().translationY(0f).translationX(0f).setDuration(320L).setInterpolator(Motion.ARRIVE).start()
         }
         placed = true
+    }
+
+    /** The beat behind the picture may leave its box, but what has to be scrolled must not cover the rest. */
+    private fun clip(scroll: View, on: Boolean) {
+        scroll.clipBounds = if (on) android.graphics.Rect(0, 0, scroll.width, scroll.height) else null
+    }
+
+    /** From two buttons to a whole keypad when a call is answered: seen to grow, not swapped. */
+    private fun layCard(animate: Boolean) {
+        val to = android.graphics.Rect(controlsScroll.left, controlsScroll.top, controlsScroll.right, controlsScroll.bottom)
+        if (to == cardAt && cardMotion != null) return
+        val from = android.graphics.Rect(card.left, card.top, card.right, card.bottom)
+        cardAt.set(to)
+        cardMotion?.cancel()
+        cardMotion = null
+        if (from == to || from.isEmpty || !animate || card.visibility != VISIBLE || !Motion.enabled) {
+            card.layout(to.left, to.top, to.right, to.bottom)
+            return
+        }
+        cardMotion = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 320L
+            interpolator = Motion.ARRIVE
+            addUpdateListener {
+                val done = it.animatedFraction
+                fun between(a: Int, b: Int) = a + ((b - a) * done).toInt()
+                card.layout(between(from.left, to.left), between(from.top, to.top), between(from.right, to.right), between(from.bottom, to.bottom))
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) { if (cardMotion === animation) cardMotion = null }
+            })
+            start()
+        }
+        card.layout(from.left, from.top, from.right, from.bottom)
     }
 
     /** Where the name stands on the screen, for noticing that it moved. */
@@ -440,6 +619,40 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         buttons.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
     }
 
+    private fun endButton() = MaterialButton(context).apply {
+        setIconResource(R.drawable.call_ui_end)
+        iconSize = dp(32)
+        iconPadding = 0
+        iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+        iconTint = ColorStateList.valueOf(Color.WHITE)
+        backgroundTintList = ColorStateList.valueOf(DECLINE_RED)
+        cornerRadius = dp(36)
+        insetTop = 0
+        insetBottom = 0
+        contentDescription = "挂断"
+        Motion.press(this)
+        setOnClickListener { onHangUp() }
+    }
+
+    private fun closeButton() = MaterialButton(context, null, MaterialR.attr.materialButtonTonalStyle).apply {
+        text = "关闭"
+        contentDescription = "关闭"
+        cornerRadius = dp(36)
+        insetTop = 0
+        insetBottom = 0
+        setOnClickListener { onClose() }
+    }
+
+    private fun tag() = label(14f, MaterialR.attr.colorOnSurfaceVariant).apply {
+        setPadding(dp(12), 0, dp(12), 0)
+        visibility = GONE
+    }
+
+    private fun tagShape() = GradientDrawable().apply {
+        cornerRadius = dp(16).toFloat()
+        setColor(HostUi.color(context, MaterialR.attr.colorSurfaceContainerHigh))
+    }
+
     /** A round button with its name underneath: a toggle, or an action in a color of its own. */
     private inner class RoundButton(text: String, drawable: Int, sizeDp: Int, private val fill: Int? = null, click: () -> Unit) : LinearLayout(context) {
         private val button = MaterialButton(context).apply {
@@ -461,6 +674,9 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         }
         private var selected = false
         private var shown = false
+        /** The fill while it is off, to stand out from what it lies on. */
+        var resting = HostUi.color(context, MaterialR.attr.colorSurfaceContainerHighest)
+            set(value) { if (field != value) { field = value; paint() } }
 
         init {
             orientation = VERTICAL
@@ -486,7 +702,17 @@ class CallScreenView(context: Context) : ViewGroup(context) {
             shown = true
             this.selected = selected
             button.isChecked = selected
-            val background = fill ?: HostUi.color(context, if (selected) androidx.appcompat.R.attr.colorPrimary else MaterialR.attr.colorSurfaceContainerHighest)
+            paint()
+        }
+
+        fun enable(on: Boolean) {
+            button.isEnabled = on
+            button.alpha = if (on) 1f else WAITING_ALPHA
+            caption.alpha = button.alpha
+        }
+
+        private fun paint() {
+            val background = fill ?: if (selected) HostUi.color(context, androidx.appcompat.R.attr.colorPrimary) else resting
             val icon = if (fill != null) Color.WHITE else HostUi.color(context, if (selected) MaterialR.attr.colorOnPrimary else MaterialR.attr.colorOnSurface)
             button.backgroundTintList = ColorStateList.valueOf(background)
             button.iconTint = ColorStateList.valueOf(icon)
@@ -520,20 +746,33 @@ class CallScreenView(context: Context) : ViewGroup(context) {
 
     companion object {
         private const val AVATAR_DP = 112
+        private const val LARGE_AVATAR_DP = 144
         private const val TOGGLE_DP = 72
         private const val ACTION_DP = 80
         private const val HANG_UP_DP = 72
         private const val BAR_DP = 56
         private const val COLUMN_DP = 360
+        private const val CARD_DP = 344
+        /** Three keys, or two toggles and hanging up between them. */
+        private const val MIN_CARD_DP = 264
+        /** Below this the round buttons are the smaller ones. */
+        private const val NARROW_CARD_DP = 300
+        /** From this width on the buttons are on a card. */
+        private const val CARD_ROOM_DP = 600
         private const val MIN_KEY_DP = 40
         private const val MAX_KEY_DP = 64
         /** Everything in the button column but the keys, with the keypad open. */
         private const val CONTROLS_REST_DP = 280
-        /** Name and state above an open keypad. */
-        private const val CALLER_COMPACT_DP = 104
+        private const val TIGHT_CONTROLS_REST_DP = 188
+        /** The same on the card, where hanging up is between the toggles. */
+        private const val CARD_REST_DP = 212
+        private const val TIGHT_CARD_REST_DP = 136
+        private const val WAITING_ALPHA = 0.38f
         /** Picture, name, number and state. */
         private const val PICTURED_CALLER_DP = 260
+        private val KEY_SP = listOf(30f, 24f, 20f, 16f)
         private const val NAME_SP = 34f
+        private const val LARGE_NAME_SP = 42f
         private const val SMALL_NAME_SP = 26f
         /** The space around the name, where only it can stay above the buttons. */
         private const val NAME_REST_DP = 16

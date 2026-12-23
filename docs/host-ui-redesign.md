@@ -12,7 +12,7 @@ The layout follows the window, never the phone model. It is decided once per act
 | Medium | from 600 dp wide: an unfolded screen held upright, a cover screen on its side | One page, bottom bar, and a **floating dial pad**. In a low window the page makes room beside the pad, so it never covers the search. |
 | Expanded | from 720 dp wide and 560 dp high: an unfolded screen | Navigation rail, list and detail side by side. On the phone tab the calls, the contacts and the dial pad are on one screen. |
 
-The floating dial pad (`FloatingPadLayer`) is 284 dp wide, for one thumb. Drag its handle to put it at either edge and any height, or throw it to the other side; a tap on the handle or on the arrows does the same. The down arrow folds it into a round button. Side, height and folded state are remembered (`DialPadPlacement`), and the call screen keeps its buttons on the same side. Pages scroll clear of the pad.
+The floating dial pad (`FloatingPadLayer`) is 284 dp wide, for one thumb. Drag its handle to put it at either edge and any height, or throw it to the other side; a tap on the handle or on the arrows does the same. The down arrow folds it into a round button. Side, height and folded state are remembered (`DialPadPlacement`), and the call screen puts its buttons on the same side. Pages scroll clear of the pad.
 
 The two panes meet at the hinge, or in the middle when no hinge is reported, and keep 8 dp away from it while the screen is bent. With the phone standing half folded on a table, the pad and the call buttons go to the flat half.
 
@@ -29,6 +29,7 @@ The screens follow the Google Phone and Google Messages apps (Material 3 Express
 - Conversations use chat bubbles (incoming left in a neutral tone, sent right in the primary color) with day separators, and a composer row of SIM button, pill text box and round send button.
 - Settings opens with the old phone's state and one tile per page (服务器与节点, 已配对设备, 接收与省电, 通知与权限, 诊断), each with a one-line summary, followed by the backup entries.
 - The in-call screen has a large avatar, the call time, round 静音 / 键盘 / 听筒 toggles, a red hang-up pill, and round 拒接 / 接听 buttons for incoming calls.
+- From 600 dp on, and on a phone held sideways, the call buttons are one card. On an unfolded phone it lies where the dial pad was, level with the caller. Its keys are always open, so there is no 键盘 toggle, and 挂断 sits between 静音 and 听筒, in the same place from dialing to the end of the call. Until the other side answers the keys wait, dimmed. The SIM and the route (直连, or the relays) are small tags under the call time. Half folded, neither the caller nor the card crosses the hinge.
 
 ## Movement
 

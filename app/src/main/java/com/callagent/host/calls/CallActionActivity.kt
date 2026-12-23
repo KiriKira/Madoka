@@ -193,8 +193,8 @@ class CallActionActivity : AppCompatActivity() {
             },
             waiting = call?.phase in WAITING_PHASES,
             activeSinceNanos = call?.activeSinceNanos,
+            route = activeId?.let { com.callagent.rtcmedia.RelayStatus.label(it) },
             notes = listOfNotNull(
-                activeId?.let { com.callagent.rtcmedia.RelayStatus.label(it) },
                 call?.endNotice?.takeIf { it.isNotBlank() },
                 "连接失败，请检查网络后重试".takeIf { call?.phase == CallPhase.FAILED },
                 "网络连接不稳定，正在恢复…".takeIf {
