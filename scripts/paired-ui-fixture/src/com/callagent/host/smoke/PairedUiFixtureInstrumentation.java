@@ -112,8 +112,9 @@ public final class PairedUiFixtureInstrumentation extends Instrumentation {
             requireVisibleText(automation, "通话中", "+15550102001", "挂断");
             saveCallScreenshot(target, automation, "call-synthetic-active.png");
 
-            clickVisibleText(automation, "键盘");
-            waitForIdleSync();
+            // Unfolded, the keys are always there and nothing has to open them.
+            if (!keypadUsable(automation)) clickVisibleText(automation, "键盘");
+            requireUsableKeypad(automation);
             requireVisibleText(automation, "通话中", "1", "2", "#");
             saveCallScreenshot(target, automation, "call-synthetic-keypad.png");
             finishActivity(currentActivity[0]);
@@ -190,6 +191,29 @@ public final class PairedUiFixtureInstrumentation extends Instrumentation {
             if (parent != null && parent.isClickable() && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
         }
         throw new IllegalStateException("could not open synthetic call keypad control");
+    }
+
+    /** Every key is on the screen and takes a tap. */
+    private boolean keypadUsable(UiAutomation automation) {
+        waitForIdleSync();
+        AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+        if (root == null) return false;
+        for (char key : "123456789*0#".toCharArray()) {
+            boolean usable = false;
+            for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("发送按键 " + key)) {
+                usable |= node.isVisibleToUser() && node.isClickable() && node.isEnabled();
+            }
+            if (!usable) return false;
+        }
+        return true;
+    }
+
+    private void requireUsableKeypad(UiAutomation automation) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5000L;
+        while (!keypadUsable(automation)) {
+            if (System.currentTimeMillis() >= deadline) throw new IllegalStateException("synthetic call keypad is not usable");
+            Thread.sleep(250L);
+        }
     }
 
     private void requireVisibleText(UiAutomation automation, String... values) {
