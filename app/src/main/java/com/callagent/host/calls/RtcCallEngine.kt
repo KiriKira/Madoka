@@ -25,6 +25,16 @@ internal class RtcCallEngine(
     private val controlBase: () -> String? = { null }
 ) : CallEngine {
     private val control = RtcCallControl(api)
+    /** A leg request that hangs on a dying network must free the media session's thread
+     * long before the 20 s read timeout: every step of a restart waits behind it. */
+    private val legApi = MediaApi { method, path, body ->
+        val wait = if (path.contains("wait_ms=")) LegWake.WAIT_MS else 0L
+        com.callagent.host.data.RequestBudget.until(android.os.SystemClock.elapsedRealtime() + LEG_REQUEST_MS + wait).use { budget ->
+            legBudgets.add(budget)
+            try { budget.run { api.request(method, path, body) } } finally { legBudgets.remove(budget) }
+        }
+    }
+    private val legBudgets = ConcurrentHashMap.newKeySet<com.callagent.host.data.RequestBudget>()
     /** This engine's listener on its node's control socket, held only during a call. */
     private val socketOwner = "madoka-engine-${System.identityHashCode(this)}"
     private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it,"RTC-Call-Control") }
@@ -268,7 +278,7 @@ internal class RtcCallEngine(
             com.callagent.host.network.NetworkEnvironment.failed()
             com.callagent.host.mesh.NodeMonitor.requestFailover(context)
             // Idle polls are seconds apart, so time alone would fail on one miss.
-            if(++failedPolls>=3 && System.nanoTime()-lastControl>15_000_000_000L){
+            if(++failedPolls>=3 && System.nanoTime()-lastControl>controlTolerance(media.values.any{it.wasConnected})){
                 media.values.forEach{it.enableAudio(false)}
                 snapshots.keys.forEach{fail(it,"control_authorization_unavailable")}
                 ready=false
@@ -355,7 +365,7 @@ internal class RtcCallEngine(
         CallTimeline.mark(id,CallTimeline.MEDIA_SELECTED)
         configureRelayNodes()
         check(admission.getString("call_control")=="rtc"){"Server call control required"}
-        return RtcAudioSession(context,admission,api,false,pcmForCall?.invoke(id),additionalRelaySources=RelayRepository.resolveForCall(context,admission.getJSONObject("binding").getString("owner_id"),id,currentNodeId=relayNodeId,nodeServers=RelayRepository.servers(admission.getJSONArray("ice_servers"))),forceRelay=com.callagent.host.BuildConfig.FORCE_RTC_RELAY,currentRelayNodeId=relayNodeId,signalBase=controlBase(),onReady={report(id)},
+        return RtcAudioSession(context,admission,legApi,false,pcmForCall?.invoke(id),additionalRelaySources=RelayRepository.resolveForCall(context,admission.getJSONObject("binding").getString("owner_id"),id,currentNodeId=relayNodeId,nodeServers=RelayRepository.servers(admission.getJSONArray("ice_servers"))),forceRelay=com.callagent.host.BuildConfig.FORCE_RTC_RELAY,currentRelayNodeId=relayNodeId,signalBase=controlBase(),onReady={report(id)},
             onLog={line->com.callagent.host.data.HostRunLog.add("MEDIA",line.substringAfter("call_id=").let{"call=${it.take(8)} ${line.substringAfter(" event=","")}"})},
             onFailure={reason->handleMediaFailure(id,reason)})
     }
@@ -487,7 +497,13 @@ internal class RtcCallEngine(
     override fun setMute(callId:String,muted:Boolean)=checkNotNull(media[callId]).mute(muted)
     override fun enableAudio(callId:String){audioAllowed.add(callId);media[callId]?.enableAudio(true)}
     override fun suspendAudio(callId:String){audioAllowed.remove(callId);media[callId]?.enableAudio(false)}
-    override fun refreshNetwork()=wake()
+    /** The default network moved: renegotiate live media over the new one, and re-read control. */
+    override fun refreshNetwork(){
+        // Leg requests still waiting on the old network fail now; each is safe to repeat.
+        legBudgets.forEach{it.close()}
+        media.values.forEach{it.networkChanged()}
+        wake()
+    }
     internal companion object {
         internal fun liveInvitation(snapshot: JSONObject): Boolean {
             if (snapshot.optString("state") != "ringing" || snapshot.optBoolean("end_requested")) return false
@@ -498,6 +514,13 @@ internal class RtcCallEngine(
         private val TERMINAL=setOf(EngineCallState.DISCONNECTED,EngineCallState.FAILED)
         private const val LIVE_POLL_MS=750L
         private const val CONTROL_BUDGET_MS=15_000L
+        private const val LEG_REQUEST_MS=8_000L
+        /**
+         * How long call control may stay silent. A connected call is granted the
+         * same 30 s as one that lost its network ([NetworkRecoveryPolicy]); the
+         * node's authorization outlives that. One still being set up fails sooner.
+         */
+        internal fun controlTolerance(connected: Boolean): Long = if (connected) 30_000_000_000L else 15_000_000_000L
         /** Long enough for the woken poll to take its own work lock. */
         private const val SYSTEM_WAKE_MS=5_000L
         /** After late beats, how long to keep the compatibility lease. */
@@ -552,6 +575,8 @@ internal class RtcCallEngine(
         if(!closed.compareAndSet(false,true))return
         polling.close()
         synchronized(budgetGuard) { activeBudgets.forEach { it.close() }; activeBudgets.clear() }
+        // Before the sessions close below: what each then sends to close its leg must get through.
+        legBudgets.forEach { it.close() }
         if (recoveryArmed) { recoveryArmed = false; RtcFailureRecovery.cancel(context) }
         if (sleepyActive) { sleepyActive = false; RtcSleepyListening.cancel(context) }
         NodeControlSocket.unlisten(socketOwner)
