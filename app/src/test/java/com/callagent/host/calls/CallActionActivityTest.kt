@@ -118,10 +118,43 @@ class CallActionActivityTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test
+    fun updatesKeepTheButtonsUnderTheFinger() {
+        assertTrue(coordinator.beginOutbound("sim-1", "+12025550105"))
+        assertTrue(coordinator.outboundAuthorized("fixture-updates", System.currentTimeMillis() + 60000, System.currentTimeMillis()))
+        assertTrue(coordinator.registrationReady("fixture-updates"))
+        val intent = Intent(RuntimeEnvironment.getApplication(), CallActionActivity::class.java)
+            .putExtra(CallActionActivity.EXTRA_CALL_ID, "fixture-updates")
+        val controller = Robolectric.buildActivity(CallActionActivity::class.java, intent).setup()
+        try {
+            fun hangUp() = descendants(controller.get().findViewById(android.R.id.content)).filterIsInstance<MaterialButton>()
+                .first { it.contentDescription?.toString() == "挂断" }
+            val before = hangUp()
+            assertFalse("nothing to mute yet", descendants(controller.get().findViewById(android.R.id.content))
+                .any { it.contentDescription?.toString() == "静音" })
+            assertTrue(coordinator.connected("fixture-updates", System.nanoTime() - 65_000_000_000L))
+            controller.pause().resume()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertSame("the same button before and after the call connects", before, hangUp())
+            assertTrue("the time talked is counted from the connection: ${visibleTexts(controller.get())}",
+                visibleTexts(controller.get()).any { it.startsWith("01:0") })
+            assertTrue(descendants(controller.get().findViewById(android.R.id.content)).any { it.contentDescription?.toString() == "静音" })
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test
+    fun callTimeReadsLikeAClock() {
+        assertEquals("00:00", com.callagent.host.ui.CallScreenView.elapsed(-5L))
+        assertEquals("04:09", com.callagent.host.ui.CallScreenView.elapsed(249_999L))
+        assertEquals("1:00:01", com.callagent.host.ui.CallScreenView.elapsed(3_601_000L))
+    }
+
     private fun visibleTexts(activity: CallActionActivity): List<String> =
         descendants(activity.findViewById(android.R.id.content)).filterIsInstance<TextView>().map { it.text.toString() }.toList()
 
+    /** What is on the screen; the buttons of other phases exist but are hidden. */
     private fun descendants(view: View): Sequence<View> = sequence {
+        if (view.visibility != View.VISIBLE) return@sequence
         yield(view)
         if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
     }

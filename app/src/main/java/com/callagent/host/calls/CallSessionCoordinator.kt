@@ -28,7 +28,9 @@ data class CallSession(
     val muted: Boolean = false,
     val speaker: Boolean = false,
     val failure: String? = null,
-    val endNotice: String? = null
+    val endNotice: String? = null,
+    /** System.nanoTime() when both sides could first hear each other. */
+    val activeSinceNanos: Long? = null
 )
 
 /** Values copied from the authenticated server call snapshot. */
@@ -122,9 +124,9 @@ class CallSessionCoordinator {
     }
 
     @Synchronized
-    fun connected(callId: String): Boolean = update(callId) { state ->
+    fun connected(callId: String, nowNanos: Long = System.nanoTime()): Boolean = update(callId) { state ->
         if (state.phase !in setOf(CallPhase.ANSWERING, CallPhase.DIALING, CallPhase.OUTBOUND_RINGING)) null
-        else state.copy(phase = CallPhase.ACTIVE)
+        else state.copy(phase = CallPhase.ACTIVE, activeSinceNanos = nowNanos)
     }
 
     @Synchronized

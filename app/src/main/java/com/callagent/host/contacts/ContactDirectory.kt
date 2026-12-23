@@ -45,6 +45,7 @@ object ContactDirectory {
     fun people(entries: List<ContactEntry>): List<ContactPerson> {
         val people = entries.groupBy { it.contactId }.values.map { rows ->
             val numbers = rows.distinctBy { digits(it.normalizedNumber ?: it.number).ifEmpty { it.number } }
+            NameKeys.prepare(rows.first().name)
             ContactPerson(rows.first().contactId, rows.first().name, label(rows.first().name), numbers)
         }
         return people.sortedWith(Comparator { a, b ->
@@ -57,17 +58,22 @@ object ContactDirectory {
 
     /**
      * People matching [query], keeping only the matching numbers when the
-     * query is a number. A blank query keeps everyone.
+     * query is a number. A blank query keeps everyone. Letters also find a
+     * name by its pinyin, and digits by the dial pad keys that spell it.
      */
     fun filter(people: List<ContactPerson>, query: String): List<ContactPerson> {
         val needle = query.trim()
         if (needle.isEmpty()) return people
         return people.mapNotNull { person ->
-            if (person.name.contains(needle, ignoreCase = true)) return@mapNotNull person
+            if (nameMatches(person.name, needle)) return@mapNotNull person
             val numbers = person.numbers.filter { HostContactsRepository.matches(it, needle) }
             if (numbers.isEmpty()) null else person.copy(numbers = numbers)
         }
     }
+
+    /** By its characters, its pinyin, or the dial pad keys that spell it. */
+    fun nameMatches(name: String, query: String): Boolean = name.contains(query, ignoreCase = true) ||
+        NameKeys.matchesLetters(name, query) || NameKeys.matchesDialPad(name, query)
 
     /** Consecutive people under the same letter; [people] is already in [people] order. */
     fun sections(people: List<ContactPerson>): List<ContactSection> {

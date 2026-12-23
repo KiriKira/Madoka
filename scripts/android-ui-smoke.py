@@ -374,7 +374,10 @@ class Smoke:
         if resource_id.endswith(("/dialer_open", "/sms_compose_fab")):
             return True
 
+        # An unfolded screen has a rail at the side in place of the bottom bar.
         navigation = self.find_node(root, "main_bottom_navigation")
+        if navigation is None:
+            navigation = self.find_node(root, "main_navigation_rail")
         if navigation is None:
             return False
         parents = {child: parent for parent in root.iter() for child in parent}
@@ -394,13 +397,16 @@ class Smoke:
         scroll_bounds = None
         while current is not None:
             if (current.attrib.get("scrollable") == "true" or
-                    current.attrib.get("resource-id", "").endswith("/main_content_scroll")):
+                    current.attrib.get("resource-id", "").endswith(("/main_content_scroll", "/detail_content_scroll"))):
                 scroll_bounds = self.parse_bounds(current.attrib.get("bounds", ""))
                 if scroll_bounds is not None:
                     break
             current = parents.get(current)
         if scroll_bounds is None:
-            main_scroll = self.find_node(root, "main_content_scroll")
+            # With two panes, forms and settings pages are in the second one.
+            main_scroll = self.find_node(root, "detail_content_scroll")
+            if main_scroll is None:
+                main_scroll = self.find_node(root, "main_content_scroll")
             if main_scroll is not None:
                 scroll_bounds = self.parse_bounds(main_scroll.attrib.get("bounds", ""))
         if scroll_bounds is not None:
@@ -829,13 +835,14 @@ class Smoke:
         ]
         missing_keys = [key for key in required_keys
                         if (node := self.find_node(root, key)) is None or not self.node_is_on_screen(node)]
-        dialer_ok = (self.find_text_node(root, "拨号") is not None and
+        search = self.find_node(root, "dialer_search")
+        dialer_ok = (search is not None and self.node_is_on_screen(search) and
                      keypad is not None and self.node_is_on_screen(keypad) and
                      destination is not None and self.node_is_on_screen(destination) and
                      call_button is not None and self.node_is_on_screen(call_button) and
                      not missing_keys)
         self.record("host_dialpad", "pass" if dialer_ok else "fail",
-                    f"destination and 12 keypad controls visible; missing keys={missing_keys}; call was not activated")
+                    f"contact search, destination and 12 keypad controls visible; missing keys={missing_keys}; call was not activated")
         contacts = self.find_node(root, "dialer_contact_list")
         permission_hint = self.find_text_containing(root, "允许访问联系人以查找姓名和号码")
         contacts_ok = (contacts is not None and self.node_is_on_screen(contacts) and

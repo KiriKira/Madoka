@@ -32,7 +32,9 @@ import kotlin.math.ceil
  *
  * The list lives in the page's scroll view, so the index draws itself over
  * the part of the list that is on screen and follows the page as it scrolls.
- * Rows are built once per phone book and reused while the query changes.
+ * Rows are built once per phone book and reused while the query changes. A
+ * search's matches are one group: letter headers between a handful of people
+ * only push them apart.
  */
 @SuppressLint("ViewConstructor")
 class ContactPickerView(context: Context) : LinearLayout(context) {
@@ -108,12 +110,15 @@ class ContactPickerView(context: Context) : LinearLayout(context) {
             invalidate()
             return
         }
-        sections.forEach { section ->
-            val header = headers.getOrPut(section.label) {
-                HostUi.groupHeader(context, section.label).also { ViewCompat.setAccessibilityHeading(it, true) }
+        val groups = if (query.isEmpty()) sections else listOf(ContactSection("", sections.flatMap(ContactSection::people)))
+        groups.forEach { section ->
+            if (section.label.isNotEmpty()) {
+                val header = headers.getOrPut(section.label) {
+                    HostUi.groupHeader(context, section.label).also { ViewCompat.setAccessibilityHeading(it, true) }
+                }
+                addView(header)
+                shownHeaders[section.label] = header
             }
-            addView(header)
-            shownHeaders[section.label] = header
             section.people.forEachIndexed { index, person ->
                 val row = rows.getOrPut(person.contactId) { buildRow(person) }
                 row.person = person

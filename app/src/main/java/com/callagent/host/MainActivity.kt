@@ -23,16 +23,11 @@ import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.GridLayout
-import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.Insets
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.ViewCompat
@@ -40,13 +35,10 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModelProvider
 import androidx.window.java.layout.WindowInfoTrackerCallbackAdapter
-import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowLayoutInfo
-import androidx.window.layout.WindowMetricsCalculator
 import com.callagent.host.background.HostBackgroundRuntime
 import com.callagent.host.background.BackgroundStatus
-import com.callagent.host.calls.CallAudioEndpoint
 import com.callagent.host.calls.CallNotificationManager
 import com.callagent.host.calls.CallPhase
 import com.callagent.host.calls.CallPreferences
@@ -54,7 +46,6 @@ import com.callagent.host.calls.CallEngineFactory
 import com.callagent.host.calls.CallRuntime
 import com.callagent.host.calls.ReceptionV2
 import com.callagent.host.calls.CallActionActivity
-import com.callagent.host.calls.startCallUi
 import com.callagent.host.data.ApiClient
 import com.callagent.host.data.ApiFailure
 import com.callagent.host.data.ClientDatabase
@@ -86,23 +77,25 @@ import com.callagent.host.data.sameSessionInstance
 import com.callagent.host.data.parsePairedHosts
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
-import com.google.android.material.chip.Chip
-import com.google.android.material.chip.ChipGroup
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.textview.MaterialTextView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
-import com.callagent.host.ui.AdaptiveLayoutDecision
-import com.callagent.host.ui.DialerBottomRow
-import com.callagent.host.ui.AdaptiveWindowLayoutPolicy
-import com.callagent.host.ui.FoldGeometry
+import com.callagent.host.ui.DialPadView
+import com.callagent.host.ui.FloatingPadLayer
+import com.callagent.host.ui.HostScaffold
+import com.callagent.host.ui.Motion
+import com.callagent.host.ui.PanePage
+import com.callagent.host.ui.PaneView
+import com.callagent.host.ui.SearchBarView
+import com.callagent.host.ui.SettingsSection
+import com.callagent.host.ui.WindowRoom
+import com.callagent.host.ui.foldGeometry
 import com.callagent.host.ui.ServerLink
-import com.callagent.host.ui.HorizontalPaneSelection
 import com.callagent.host.ui.PairingOperationState
 import com.callagent.host.ui.PairingFormViewModel
 import com.callagent.host.ui.HostDestination
@@ -116,7 +109,6 @@ import com.callagent.host.ui.SmsThreadIndex
 import com.callagent.host.ui.GatewayStatusPresenter
 import com.callagent.host.ui.CallReadiness
 import com.callagent.host.ui.GatewayStatusView
-import com.callagent.host.ui.DialPadKeyView
 import com.callagent.host.ui.HostUi
 import com.callagent.host.ui.NodeListView
 import com.callagent.host.ui.NodeRowPresenter
@@ -175,10 +167,18 @@ class MainActivity : AppCompatActivity() {
     private var searchQuery = ""
     private var callSearchQuery = ""
     private var callSearchEdit: EditText? = null
+    private var dialerSearchQuery = ""
+    private var dialerSearchEdit: EditText? = null
+    private var phoneStatusSlot: LinearLayout? = null
+    private var messagesStatusSlot: LinearLayout? = null
+    /** What the lists currently show; the same again is not drawn again. */
+    private var shownCallHistory: Any? = null
+    private var shownPhoneContacts: List<ContactEntry>? = null
+    private var shownThreads: Any? = null
+    private var shownConversation: Pair<List<SmsRecord>, Int>? = null
     private var navigation = HostNavigationState()
     private var draftSimId: String? = null
     private var composerTransfer: Pair<String, String>? = null
-    private var phoneContactsGeneration = 0L
     private var smsThreadVisibleCount = 100
     private var smsConversationVisibleCount = 100
     private var smsConversationList: LinearLayout? = null
@@ -200,11 +200,8 @@ class MainActivity : AppCompatActivity() {
      * are built once per phone book instead of on every render.
      */
     private var contactPicker: ContactPickerView? = null
-    private var dialerCallButton: MaterialButton? = null
-    private var dialerReadinessText: TextView? = null
     private var smsThreadSendButton: MaterialButton? = null
     private val contactsRepository by lazy { HostContactsRepository(applicationContext) }
-    private var smsList: LinearLayout? = null
     private var composeRecipient: EditText? = null
     private var composeBody: EditText? = null
     private var bindingDraft = false
@@ -219,9 +216,7 @@ class MainActivity : AppCompatActivity() {
     private var backgroundRestartButton: MaterialButton? = null
     private var lastRenderedBackgroundSyncAt = 0L
     private var backgroundReceiverRegistered = false
-    private var callPanel: LinearLayout? = null
     private var callDestination: String = ""
-    private var callDestinationEdit: EditText? = null
     private var searchEdit: EditText? = null
     private var callServerAvailable: Boolean? = null
     private var callServerReason: String? = null
@@ -230,34 +225,19 @@ class MainActivity : AppCompatActivity() {
     private var callAvailabilityGeneration = 0L
     private var pendingDialAfterMicGrant: (() -> Unit)? = null
     private var selectedRestoreSimId: String? = null
-    private var savedScrollY = 0
-    /** The screen the current window tree was built for; see [replaceContentInPlace]. */
-    private var installedNavigation: HostNavigationState? = null
-    private var savedTopScrollY = 0
-    private var savedBottomScrollY = 0
+    /** Where each page was being read, for coming back to it. */
+    private val readingPositions = HashMap<String, Int>()
+    /** How the next page comes in; null when only its data changes. */
+    private var pageEntrance: Motion.Enter? = null
     private var restoreImeVisible = false
     private var restoreFocusedInput: String? = null
     private var restoreFocusedSelection = -1
-    private var safeWindowInsets = Insets.NONE
-    /** Whether [safeWindowInsets] came from the window yet; until then the first frame would draw unpadded. */
-    private var windowInsetsKnown = false
-    private var imeVisible = false
-    private var foldGeometry: FoldGeometry? = null
     private var windowLayoutListening = false
-    private var adaptiveHost: FrameLayout? = null
-    private var mainScroll: ScrollView? = null
-    private var fixedBottomChrome: View? = null
-    private var fixedBottomChromeIsComposer = false
-    private var currentContent: LinearLayout? = null
-    private var currentPanels: LinearLayout? = null
-    private var primaryPanel: LinearLayout? = null
-    private var secondaryPanel: LinearLayout? = null
-    private var panelSpacer: View? = null
-    private var headerViews: List<View> = emptyList()
-    private var horizontalTopScroll: ScrollView? = null
-    private var horizontalBottomScroll: ScrollView? = null
-    private var horizontalTopContent: LinearLayout? = null
-    private var horizontalBottomContent: LinearLayout? = null
+    private lateinit var scaffold: HostScaffold
+    /** One dial pad for the activity's lifetime: a page's update must not swallow a key being pressed. */
+    private lateinit var dialPad: DialPadView
+    /** Holds the dial pad where a thumb reaches it, on screens too wide for one hand. */
+    private var padLayer: FloatingPadLayer? = null
     private val pairingOperationObserver = Observer<PairingOperationState> { state ->
         pairingButton?.isEnabled = !pairingForm.hasPendingOrRunningPairing
         state.outcome?.let(::handlePairingOutcome)
@@ -265,18 +245,7 @@ class MainActivity : AppCompatActivity() {
     private val windowInfoTracker by lazy { WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(this)) }
     private val windowLayoutConsumer = Consumer<WindowLayoutInfo> { info ->
         if (!windowLayoutListening || isDestroyed || isFinishing) return@Consumer
-        val feature = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull { it.isSeparating }
-        foldGeometry = feature?.let {
-            FoldGeometry(
-                separating = true,
-                axis = if (it.orientation == FoldingFeature.Orientation.VERTICAL) FoldGeometry.Axis.VERTICAL else FoldGeometry.Axis.HORIZONTAL,
-                startPx = if (it.orientation == FoldingFeature.Orientation.VERTICAL) it.bounds.left else it.bounds.top,
-                endPx = if (it.orientation == FoldingFeature.Orientation.VERTICAL) it.bounds.right else it.bounds.bottom,
-            )
-        }
-        adaptiveHost?.post {
-            if (windowLayoutListening && !isDestroyed && !isFinishing) updateAdaptiveLayout()
-        }
+        scaffold.fold = info.foldGeometry()
     }
     private val backgroundReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -286,7 +255,7 @@ class MainActivity : AppCompatActivity() {
                 CallRuntime.ACTION_STATE_CHANGED -> renderCurrentScreen()
                 NodeMonitor.ACTION_NODE_CHANGED -> if (sessionStore.read()?.sameSessionInstance(session ?: return) != true) {
                     showCurrentSession("")
-                } else if (navigation.tab == HostTab.SETTINGS && !refreshSettingsInPlace()) {
+                } else if (navigation.tab == HostTab.SETTINGS) {
                     renderCurrentScreen()
                 }
             }
@@ -304,9 +273,6 @@ class MainActivity : AppCompatActivity() {
         private const val STATE_SELECTED_SIM = "adaptive.selectedSim"
         private const val STATE_SEARCH_QUERY = "adaptive.searchQuery"
         private const val STATE_CALL_DESTINATION = "adaptive.callDestination"
-        private const val STATE_SCROLL_Y = "adaptive.scrollY"
-        private const val STATE_TOP_SCROLL_Y = "adaptive.topScrollY"
-        private const val STATE_BOTTOM_SCROLL_Y = "adaptive.bottomScrollY"
         private const val STATE_IME_VISIBLE = "adaptive.imeVisible"
         private const val STATE_FOCUSED_INPUT = "adaptive.focusedInput"
         private const val STATE_FOCUSED_SELECTION = "adaptive.focusedSelection"
@@ -321,6 +287,10 @@ class MainActivity : AppCompatActivity() {
         private const val STATE_NAV_SIM = "host.navigation.sim"
         private const val STATE_NAV_PEER = "host.navigation.peer"
         private const val STATE_NAV_NEW = "host.navigation.new"
+        private const val STATE_NAV_SECTION = "host.navigation.section"
+        private const val STATE_NAV_TWO_PANES = "host.navigation.twoPanes"
+        private const val STATE_READING = "host.readingPositions"
+        private const val STATE_DIALER_SEARCH = "host.navigation.dialerSearch"
         private const val STATE_CALL_SEARCH = "host.navigation.callSearch"
     }
 
@@ -338,13 +308,13 @@ class MainActivity : AppCompatActivity() {
         selectedRestoreSimId = savedInstanceState?.getString(STATE_SELECTED_SIM)
         searchQuery = savedInstanceState?.getString(STATE_SEARCH_QUERY).orEmpty()
         callDestination = savedInstanceState?.getString(STATE_CALL_DESTINATION).orEmpty()
-        savedScrollY = savedInstanceState?.getInt(STATE_SCROLL_Y) ?: 0
-        savedTopScrollY = savedInstanceState?.getInt(STATE_TOP_SCROLL_Y) ?: 0
-        savedBottomScrollY = savedInstanceState?.getInt(STATE_BOTTOM_SCROLL_Y) ?: 0
+        savedInstanceState?.getBundle(STATE_READING)?.let { saved -> saved.keySet().forEach { readingPositions[it] = saved.getInt(it) } }
         restoreImeVisible = savedInstanceState?.getBoolean(STATE_IME_VISIBLE) ?: false
         restoreFocusedInput = savedInstanceState?.getString(STATE_FOCUSED_INPUT)
         restoreFocusedSelection = savedInstanceState?.getInt(STATE_FOCUSED_SELECTION, -1) ?: -1
         callSearchQuery = savedInstanceState?.getString(STATE_CALL_SEARCH).orEmpty()
+        dialerSearchQuery = savedInstanceState?.getString(STATE_DIALER_SEARCH).orEmpty()
+        setUpWindow()
         navigation = restoreNavigation(savedInstanceState)
         sessionStore = SessionStore(this)
         preferences = ClientPreferences(this)
@@ -359,7 +329,6 @@ class MainActivity : AppCompatActivity() {
         CallRuntime.restoreForegroundPreference(this, session)
         switchDatabase(session)
         selectedSimId = selectedRestoreSimId
-        setUpWindow()
         if (savedInstanceState == null && intent?.action == ACTION_SHOW_SMS) {
             navigation = smsNotificationNavigation(intent)
         }
@@ -389,45 +358,12 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        saveVisibleDraft()
-        saveNavigation(outState)
-        outState.putString(STATE_CALL_SEARCH, callSearchEdit?.text?.toString() ?: callSearchQuery)
-        selectedSimId?.let { outState.putString(STATE_SELECTED_SIM, it) }
-        outState.putString(STATE_SEARCH_QUERY, searchEdit?.text?.toString() ?: searchQuery)
-        outState.putString(STATE_CALL_DESTINATION, callDestinationEdit?.text?.toString() ?: callDestination)
-        val topScrollY = horizontalTopScroll?.scrollY ?: savedTopScrollY
-        val bottomScrollY = horizontalBottomScroll?.scrollY ?: savedBottomScrollY
-        val focusedInput = focusedInputKey()
-        val mergedScrollY = if (horizontalTopScroll != null) {
-            when (focusedInput) {
-                "composeRecipient", "composeBody", "search" -> bottomScrollY
-                "callDestination" -> topScrollY
-                else -> maxOf(topScrollY, bottomScrollY)
-            }
-        } else {
-            mainScroll?.scrollY ?: savedScrollY
-        }
-        outState.putInt(STATE_SCROLL_Y, mergedScrollY)
-        outState.putInt(STATE_TOP_SCROLL_Y, topScrollY)
-        outState.putInt(STATE_BOTTOM_SCROLL_Y, bottomScrollY)
-        val rootInsets = adaptiveHost?.let { ViewCompat.getRootWindowInsets(it) }
-        outState.putBoolean(STATE_IME_VISIBLE, rootInsets?.isVisible(WindowInsetsCompat.Type.ime()) == true)
-        outState.putString(STATE_FOCUSED_INPUT, focusedInput)
-        outState.putInt(STATE_FOCUSED_SELECTION, (currentFocus as? EditText)?.selectionStart ?: restoreFocusedSelection)
-        if (session == null) {
-            outState.putString(STATE_PAIRING_SERVER, pairingForm.serverUrl)
-            outState.putString(STATE_PAIRING_DEVICE_NAME, pairingForm.deviceName)
-        }
-        super.onSaveInstanceState(outState)
-    }
-
     override fun onResume() {
         super.onResume()
         resumed = true
         registerBackgroundReceiver()
         refreshBackgroundStatus()
-        adaptiveHost?.findViewById<View>(R.id.settings_turn_relay)?.let { replaceInParent(it, turnRelayTile()) }
+        scaffold.findViewById<View>(R.id.settings_turn_relay)?.let { replaceInParent(it, turnRelayTile()) }
         if (session != null && (backgroundStatus?.lastSyncAt ?: 0L) > lastRenderedBackgroundSyncAt) {
             refreshVisibleCache()
         }
@@ -455,7 +391,8 @@ class MainActivity : AppCompatActivity() {
         dialIntentNumber(intent)?.let { number ->
             callDestination = number
             navigate(navigation.openDialer())
-            callDestinationEdit?.setText(number)
+            updateDialPad()
+            updateContactQuery()
         }
         handleJoinLink(intent)
     }
@@ -560,15 +497,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        if (navigation.destination != HostDestination.Home || navigation.tab != HostTab.PHONE) {
-            navigate(navigation.back())
-        } else {
-            super.onBackPressed()
-        }
-    }
-
     override fun onPause() {
         resumed = false
         mainHandler.removeCallbacks(periodicSync)
@@ -609,11 +537,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setUpWindow() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-    }
-
 
     private fun showPairing(message: String? = null) {
         session = null
@@ -631,33 +554,6 @@ class MainActivity : AppCompatActivity() {
         renderCurrentScreen()
     }
 
-    private fun saveNavigation(outState: Bundle) {
-        outState.putString(STATE_NAV_TAB, navigation.tab.name)
-        when (val destination = navigation.destination) {
-            HostDestination.Home -> outState.putString(STATE_NAV_DESTINATION, "home")
-            HostDestination.Dialer -> outState.putString(STATE_NAV_DESTINATION, "dialer")
-            is HostDestination.Conversation -> {
-                outState.putString(STATE_NAV_DESTINATION, "conversation")
-                outState.putString(STATE_NAV_SIM, destination.simId)
-                outState.putString(STATE_NAV_PEER, destination.peer)
-                outState.putBoolean(STATE_NAV_NEW, destination.isNew)
-            }
-        }
-    }
-
-    private fun restoreNavigation(state: Bundle?): HostNavigationState {
-        if (state == null) return HostNavigationState()
-        val tab = runCatching { HostTab.valueOf(state.getString(STATE_NAV_TAB).orEmpty()) }.getOrDefault(HostTab.PHONE)
-        return when (state.getString(STATE_NAV_DESTINATION)) {
-            "dialer" -> HostNavigationState(tab, HostDestination.Dialer)
-            "conversation" -> HostNavigationState(
-                HostTab.MESSAGES,
-                HostDestination.Conversation(state.getString(STATE_NAV_SIM), state.getString(STATE_NAV_PEER).orEmpty(), state.getBoolean(STATE_NAV_NEW))
-            )
-            else -> HostNavigationState(tab, HostDestination.Home)
-        }
-    }
-
     private fun ensurePairedRuntimeStarted() {
         val expected = session ?: return
         if (!hasWindowFocus() || sessionStore.read()?.sameSessionInstance(expected) != true) return
@@ -665,108 +561,149 @@ class MainActivity : AppCompatActivity() {
         runCatching { CallRuntime.ensureIncomingCallSignalingForPairedSession(this, availabilityOverride = callServerAvailable) }
     }
 
+    private fun setUpWindow() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        val screen = resources.configuration
+        scaffold = HostScaffold(this, WindowRoom.of(screen.screenWidthDp, screen.screenHeightDp))
+        dialPad = DialPadView(this, floating = scaffold.room.floatsDialPad).apply {
+            onNumber = { typed ->
+                callDestination = typed
+                showMatchedContact()
+                updateContactQuery()
+            }
+            onSim = { simId ->
+                selectedSimId = simId
+                updateDialPad()
+            }
+            onCall = { beginDial(sims.firstOrNull { it.isCurrent && it.simId == selectedSimId }, callDestination) }
+        }
+        padLayer = if (scaffold.room.floatsDialPad) FloatingPadLayer(this, dialPad) else null
+        setContentView(scaffold)
+    }
+
+    /** List and detail stand side by side, as on an unfolded phone. */
+    private val twoPanes: Boolean get() = scaffold.detail != null
+
     private fun navigate(next: HostNavigationState) {
+        if (next.destination == HostDestination.Dialer) padLayer?.expand()
         if (navigation == next) return
         saveVisibleDraft()
         if (navigation.destination != next.destination) smsConversationVisibleCount = 100
+        pageEntrance = when {
+            twoPanes || next.tab != navigation.tab -> Motion.Enter.FADE
+            next.destination == HostDestination.Home -> Motion.Enter.BACKWARD
+            else -> Motion.Enter.FORWARD
+        }
         navigation = next
-        savedScrollY = 0
-        savedTopScrollY = 0
-        savedBottomScrollY = 0
+        if (next.destination != HostDestination.Dialer) dialerSearchQuery = ""
+        settingsMessage = null
         restoreFocusedInput = null
         restoreFocusedSelection = -1
         restoreImeVisible = false
-        if (next.destination is HostDestination.Conversation) {
-            selectedSimId = next.destination.simId
-        }
+        if (scaffold.keyboardVisible) hideKeyboard()
+        if (next.destination is HostDestination.Conversation) selectedSimId = next.destination.simId
         renderCurrentScreen()
     }
 
-    private fun renderCurrentScreen(preserveInput: Boolean = true) {
-        // Rebuilt once per render; search keystrokes only filter this in memory.
-        smsThreadCache = null
-        val focusKey = if (preserveInput) focusedInputKey() ?: restoreFocusedInput else null
-        val focusSelection = if (preserveInput) (currentFocus as? EditText)?.selectionStart ?: restoreFocusedSelection else -1
-        val showIme = preserveInput && (adaptiveHost?.let { ViewCompat.getRootWindowInsets(it)?.isVisible(WindowInsetsCompat.Type.ime()) } == true || restoreImeVisible)
-        if (preserveInput) saveVisibleDraft()
-        composeRecipient = null
-        composeBody = null
-        callDestinationEdit = null
-        searchEdit = null
-        callSearchEdit = null
-        backgroundSwitch = null
-        backgroundSummary = null
-        backgroundRestartButton = null
-        smsList = null
-        smsThreadList = null
-        smsConversationList = null
-        callHistoryList = null
-        dialerContactsList = null
-        phoneContactsList = null
-        recipientContactsUpdate = null
-        dialerCallButton = null
-        dialerReadinessText = null
-        smsThreadSendButton = null
-        val content = verticalRoot()
-        val fixed = when (val destination = navigation.destination) {
-            HostDestination.Home -> when (navigation.tab) {
-                HostTab.PHONE -> {
-                    renderPhoneHome(content)
-                    homeChrome(HostTab.PHONE)
-                }
-                HostTab.MESSAGES -> {
-                    renderMessagesHome(content)
-                    homeChrome(HostTab.MESSAGES)
-                }
-                HostTab.SETTINGS -> {
-                    renderSettingsHome(content)
-                    homeChrome(HostTab.SETTINGS)
-                }
-            }
-            HostDestination.Dialer -> renderDialer(content)
-            is HostDestination.Conversation -> {
-                val composer = renderConversation(content, destination)
-                composer
-            }
-        }
-        if (preserveInput && focusKey != null) {
-            restoreFocusedInput = focusKey
-            restoreFocusedSelection = focusSelection
-            restoreImeVisible = showIme
-            val target = when (focusKey) {
-                "composeRecipient" -> composeRecipient
-                "composeBody" -> composeBody
-                "callDestination" -> callDestinationEdit
-                "search" -> searchEdit
-                "callSearch" -> callSearchEdit
-                else -> null
-            }
-            target?.let { if (focusSelection in 0..it.length()) it.setSelection(focusSelection) }
-        }
-        installContent(content, fixedBottomView = fixed)
+    private fun hideKeyboard() {
+        WindowCompat.getInsetsController(window, scaffold).hide(WindowInsetsCompat.Type.ime())
+        currentFocus?.clearFocus()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        navigation.back(twoPanes)?.let(::navigate) ?: super.onBackPressed()
     }
 
     /**
-     * One bottom bar for the activity's lifetime. Every render rebuilds the
-     * page, and a freshly built bar draws its first frame without the
-     * selected tab's indicator and then animates it in: on launch (the first
-     * data refresh re-renders) and on every tab switch the bar visibly
-     * jumped. Reusing it keeps its drawn state; only the selection changes.
+     * Brings the window up to date with [navigation] and the data. A page that
+     * is already showing updates itself in place, so a sync never disturbs the
+     * reading position or what is being typed; [preserveInput] false starts it
+     * over, e.g. once a message has been handed over for sending.
      */
-    private var homeNavigationBar: BottomNavigationView? = null
+    private fun renderCurrentScreen(preserveInput: Boolean = true) {
+        // Rebuilt once per render; search keystrokes only filter this in memory.
+        smsThreadCache = null
+        val entrance = pageEntrance
+        pageEntrance = null
+        val focusKey = if (preserveInput) focusedInputKey() ?: restoreFocusedInput else null
+        val focusSelection = if (preserveInput) (currentFocus as? EditText)?.selectionStart ?: restoreFocusedSelection else -1
+        val keyboard = preserveInput && (scaffold.keyboardVisible || restoreImeVisible)
+        if (preserveInput) saveVisibleDraft()
+        val home = navigation.destination == HostDestination.Home
+        val detail = scaffold.detail
+        val rebuilt = if (detail == null) {
+            showPage(scaffold.list, navigation.destination, preserveInput, entrance)
+        } else {
+            // On the phone and settings tabs the second pane is never empty.
+            val side = when {
+                navigation.tab == HostTab.PHONE -> HostDestination.Dialer
+                home && navigation.tab == HostTab.SETTINGS -> HostDestination.Settings(defaultSettingsSection())
+                home -> null
+                else -> navigation.destination
+            }
+            val list = showPage(scaffold.list, HostDestination.Home, preserveInput, entrance)
+            showPage(detail, side, preserveInput, entrance) || list
+        }
+        updateNavigationBar(shown = home)
+        val dialing = if (twoPanes) navigation.tab == HostTab.PHONE else navigation.destination == HostDestination.Dialer
+        scaffold.padLayer = padLayer?.takeIf { dialing }
+        updateDialPad()
+        if (rebuilt && focusKey != null) {
+            restoreFocusedInput = focusKey
+            restoreFocusedSelection = focusSelection
+            restoreImeVisible = keyboard
+            scaffold.post { restoreInputFocusIfNeeded() }
+        }
+    }
 
-    private fun homeNavigation(selected: HostTab): BottomNavigationView {
-        val nav = homeNavigationBar ?: BottomNavigationView(this).apply {
-            id = R.id.main_bottom_navigation
-            inflateMenu(R.menu.main_navigation)
-            labelVisibilityMode = BottomNavigationView.LABEL_VISIBILITY_LABELED
-            // The content host already pads for system bars and the keyboard; Material would
-            // add the same bottom inset again and stretch the bar over the page while typing.
-            ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets -> insets }
-            setPadding(0, 0, 0, 0)
-        }.also { homeNavigationBar = it }
-        (nav.parent as? ViewGroup)?.removeView(nav)
-        val itemId = when (selected) {
+    /** Returns whether [pane] got a new page, rather than its page's new data. */
+    private fun showPage(pane: PaneView, destination: HostDestination?, keepPage: Boolean, entrance: Motion.Enter?): Boolean {
+        val key = pageKey(destination)
+        val current = pane.page
+        if (current != null && current.key == key && keepPage && current.refresh()) return false
+        val position = pane.scrollPosition
+        if (current != null) {
+            readingPositions[current.key] = position
+            current.onGone()
+        }
+        val page = when (destination) {
+            null -> conversationPlaceholder(key)
+            HostDestination.Home -> when (navigation.tab) {
+                HostTab.PHONE -> phoneHome(key)
+                HostTab.MESSAGES -> messagesHome(key)
+                HostTab.SETTINGS -> settingsHome(key)
+            }
+            HostDestination.Dialer -> dialerPage(key)
+            is HostDestination.Conversation -> conversationPage(key, destination)
+            is HostDestination.Settings -> settingsPage(key, destination.section)
+        }
+        val same = current?.key == key
+        pane.show(
+            page,
+            position = when {
+                same -> position
+                // Back where one was reading; a page opened anew starts at its beginning, a conversation at its end.
+                entrance == Motion.Enter.FORWARD || page.startAtEnd && current != null -> null
+                else -> readingPositions[key]
+            },
+            enter = entrance?.takeUnless { same || current == null },
+        )
+        return true
+    }
+
+    private fun pageKey(destination: HostDestination?): String = when (destination) {
+        null -> "placeholder"
+        HostDestination.Home -> navigation.tab.name
+        HostDestination.Dialer -> "dialer"
+        is HostDestination.Conversation -> "conversation:${destination.simId}:${destination.peer}:${destination.isNew}"
+        is HostDestination.Settings -> "settings:${destination.section}"
+    } + if (session == null) ":unpaired" else ""
+
+    private fun updateNavigationBar(shown: Boolean) {
+        val nav = scaffold.navigation
+        val itemId = when (navigation.tab) {
             HostTab.PHONE -> R.id.tab_phone
             HostTab.MESSAGES -> R.id.tab_messages
             HostTab.SETTINGS -> R.id.tab_settings
@@ -780,56 +717,1149 @@ class MainActivity : AppCompatActivity() {
                 R.id.tab_settings -> HostTab.SETTINGS
                 else -> return@setOnItemSelectedListener false
             }
-            navigate(navigation.selectTab(tab))
+            // The rail stays beside a conversation; its own tab should not close it.
+            if (tab != navigation.tab) navigate(navigation.selectTab(tab))
             true
         }
-        nav.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(80), Gravity.BOTTOM)
-        return nav
+        scaffold.navigationShown = shown
     }
 
-    private fun homeChrome(tab: HostTab): View {
-        val frame = FrameLayout(this)
-        val nav = homeNavigation(tab)
-        frame.addView(nav, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(80), Gravity.BOTTOM))
-        val containerColor = android.content.res.ColorStateList.valueOf(materialColor(com.google.android.material.R.attr.colorPrimaryContainer))
-        val onContainer = android.content.res.ColorStateList.valueOf(materialColor(com.google.android.material.R.attr.colorOnPrimaryContainer))
-        // Every tab puts the same 80dp bar in a frame; Settings used to hand the
-        // bar over bare, where it was measured at its own height instead.
-        if (tab == HostTab.SETTINGS) {
-            frame.minimumHeight = dp(80)
-            return frame
+    override fun onSaveInstanceState(outState: Bundle) {
+        saveVisibleDraft()
+        saveNavigation(outState)
+        outState.putString(STATE_CALL_SEARCH, callSearchQuery)
+        outState.putString(STATE_DIALER_SEARCH, dialerSearchQuery)
+        selectedSimId?.let { outState.putString(STATE_SELECTED_SIM, it) }
+        outState.putString(STATE_SEARCH_QUERY, searchQuery)
+        outState.putString(STATE_CALL_DESTINATION, callDestination)
+        listOfNotNull(scaffold.list, scaffold.detail).forEach { pane -> pane.page?.let { readingPositions[it.key] = pane.scrollPosition } }
+        outState.putBundle(STATE_READING, Bundle().apply { readingPositions.forEach { (key, position) -> putInt(key, position) } })
+        outState.putBoolean(STATE_IME_VISIBLE, scaffold.keyboardVisible)
+        outState.putString(STATE_FOCUSED_INPUT, focusedInputKey())
+        outState.putInt(STATE_FOCUSED_SELECTION, (currentFocus as? EditText)?.selectionStart ?: restoreFocusedSelection)
+        if (session == null) {
+            outState.putString(STATE_PAIRING_SERVER, pairingForm.serverUrl)
+            outState.putString(STATE_PAIRING_DEVICE_NAME, pairingForm.deviceName)
         }
-        val fab: View = if (tab == HostTab.MESSAGES) {
-            // Google Messages: an extended "start chat" button.
-            ExtendedFloatingActionButton(this).apply {
-                id = R.id.sms_compose_fab
-                text = "写短信"
-                setIconResource(R.drawable.host_action_compose)
-                contentDescription = "写短信"
-                backgroundTintList = containerColor
-                iconTint = onContainer
-                setTextColor(onContainer)
-                setOnClickListener { openNewConversation() }
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun saveNavigation(outState: Bundle) {
+        outState.putString(STATE_NAV_TAB, navigation.tab.name)
+        outState.putBoolean(STATE_NAV_TWO_PANES, twoPanes)
+        when (val destination = navigation.destination) {
+            HostDestination.Home -> outState.putString(STATE_NAV_DESTINATION, "home")
+            HostDestination.Dialer -> outState.putString(STATE_NAV_DESTINATION, "dialer")
+            is HostDestination.Settings -> {
+                outState.putString(STATE_NAV_DESTINATION, "settings")
+                outState.putString(STATE_NAV_SECTION, destination.section.name)
             }
+            is HostDestination.Conversation -> {
+                outState.putString(STATE_NAV_DESTINATION, "conversation")
+                outState.putString(STATE_NAV_SIM, destination.simId)
+                outState.putString(STATE_NAV_PEER, destination.peer)
+                outState.putBoolean(STATE_NAV_NEW, destination.isNew)
+            }
+        }
+    }
+
+    private fun restoreNavigation(state: Bundle?): HostNavigationState {
+        if (state == null) return HostNavigationState()
+        val tab = runCatching { HostTab.valueOf(state.getString(STATE_NAV_TAB).orEmpty()) }.getOrDefault(HostTab.PHONE)
+        val restored = when (state.getString(STATE_NAV_DESTINATION)) {
+            "dialer" -> HostNavigationState(tab, HostDestination.Dialer)
+            "conversation" -> HostNavigationState(
+                HostTab.MESSAGES,
+                HostDestination.Conversation(state.getString(STATE_NAV_SIM), state.getString(STATE_NAV_PEER).orEmpty(), state.getBoolean(STATE_NAV_NEW))
+            )
+            "settings" -> runCatching { SettingsSection.valueOf(state.getString(STATE_NAV_SECTION).orEmpty()) }.getOrNull()
+                ?.let { HostNavigationState(tab, HostDestination.Settings(it)) } ?: HostNavigationState(tab)
+            else -> HostNavigationState(tab, HostDestination.Home)
+        }
+        return restored.resized(state.getBoolean(STATE_NAV_TWO_PANES), twoPanes, callDestination)
+    }
+
+    private fun focusedInputKey(): String? {
+        val focused = currentFocus ?: return null
+        return when {
+            focused === composeRecipient -> "composeRecipient"
+            focused === composeBody -> "composeBody"
+            focused === dialPad.destination -> "callDestination"
+            focused === searchEdit -> "search"
+            focused === callSearchEdit -> "callSearch"
+            focused === dialerSearchEdit -> "dialerSearch"
+            else -> null
+        }
+    }
+
+    private fun restoreInputFocusIfNeeded() {
+        val key = restoreFocusedInput ?: return
+        restoreFocusedInput = null
+        val target = when (key) {
+            "composeRecipient" -> composeRecipient
+            "composeBody" -> composeBody
+            "callDestination" -> dialPad.destination.takeIf { it.isAttachedToWindow }
+            "search" -> searchEdit
+            // Folding turns the search beside the dial pad into the one above it, and back.
+            "callSearch" -> callSearchEdit ?: dialerSearchEdit
+            "dialerSearch" -> dialerSearchEdit ?: callSearchEdit
+            else -> null
+        } ?: return
+        target.requestFocus()
+        if (restoreFocusedSelection in 0..target.length()) target.setSelection(restoreFocusedSelection)
+        if (restoreImeVisible) {
+            restoreImeVisible = false
+            target.post { WindowCompat.getInsetsController(window, target).show(WindowInsetsCompat.Type.ime()) }
+        }
+    }
+
+    private fun announceStatus(message: String) {
+        if (!resumed || !::scaffold.isInitialized) return
+        mainHandler.post {
+            if (!resumed || statusMessage != message) return@post
+            val snackbar = Snackbar.make(scaffold, message, Snackbar.LENGTH_LONG)
+            // Above whatever the thumb is on, never over the call button.
+            (dialPad.takeIf { it.isShown } ?: scaffold.navigation.takeIf { !twoPanes && it.isShown })?.let { snackbar.anchorView = it }
+            snackbar.show()
+        }
+    }
+
+    // ---- Pages ----
+
+    private fun pageContent(top: Int = 4): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(top), dp(16), dp(24))
+    }
+
+    private fun column(id: Int = View.NO_ID): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        this.id = id
+    }
+
+    /** Keeps a bar at the top of its page, over the rows that scroll under it. */
+    private fun pageHeader(bar: View): View = FrameLayout(this).apply {
+        setPadding(dp(16), dp(8), dp(16), dp(8))
+        setBackgroundColor(materialColor(com.google.android.material.R.attr.colorSurface))
+        addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    /** Top app bar: the page title, after a back arrow where there is a page to go back to. */
+    private fun topBar(titleText: String, subtitle: String? = null, extra: View? = null, titleId: Int = View.NO_ID): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56)
+            setPadding(if (twoPanes) dp(4) else 0, 0, 0, 0)
+        }
+        if (!twoPanes) {
+            bar.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                id = R.id.screen_back
+                setIconResource(R.drawable.call_ui_back)
+                iconTint = android.content.res.ColorStateList.valueOf(materialColor(com.google.android.material.R.attr.colorOnSurface))
+                iconSize = dp(24)
+                iconPadding = 0
+                iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+                contentDescription = "返回"
+                cornerRadius = dp(24)
+                insetTop = 0
+                insetBottom = 0
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(0, 0, 0, 0)
+                setOnClickListener { navigate(navigation.goHome()) }
+            }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = -dp(8); marginEnd = dp(4) })
+        }
+        extra?.let { bar.addView(it) }
+        val titles = column()
+        titles.addView(MaterialTextView(this).apply {
+            id = titleId
+            text = titleText
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
+            setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurface))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            ViewCompat.setAccessibilityHeading(this, true)
+        })
+        subtitle?.let { titles.addView(HostUi.subtitle(this, it)) }
+        bar.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = if (extra == null) 0 else dp(12)
+            marginEnd = dp(8)
+        })
+        return pageHeader(bar)
+    }
+
+    private fun emptyState(message: String, icon: Int): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(16), dp(48), dp(16), dp(32))
+        layoutParams = fullWidthParams()
+        addView(HostUi.iconBadge(this@MainActivity, icon, 56).apply { val inset = dp(14); setPadding(inset, inset, inset, inset) },
+            LinearLayout.LayoutParams(dp(56), dp(56)))
+        addView(body(message, selectable = false).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0) }, fullWidthParams())
+    }
+
+    private fun floatingButton(button: View, width: Int): View = FrameLayout(this).apply {
+        addView(button, FrameLayout.LayoutParams(width, dp(56), Gravity.END).apply { marginEnd = dp(16); topMargin = dp(8); bottomMargin = dp(16) })
+        clipChildren = false
+        clipToPadding = false
+    }
+
+    // Phone
+
+    /** Recent calls under one search for calls and people. Unfolded, the people are in the second pane. */
+    private fun phoneHome(key: String): PanePage {
+        val content = pageContent()
+        val search = SearchBarView(this, "搜索姓名、拼音或号码", R.id.call_history_search, callSearchQuery) { typed ->
+            callSearchQuery = typed
+            renderPhoneContacts()
+            renderCallHistoryRows()
+            updateContactQuery()
+        }
+        callSearchEdit = search.input
+        phoneStatusSlot = column().also(content::addView)
+        phoneContactsList = column().also(content::addView)
+        callHistoryList = column(R.id.call_history_list).also(content::addView)
+        shownCallHistory = null
+        shownPhoneContacts = null
+        renderPhoneStatus()
+        renderPhoneContacts()
+        renderCallHistoryRows()
+        if (session == null) content.addView(pairingPrompt("完成配对后，通话记录会显示在这里。"))
+        val open = if (twoPanes) null else floatingButton(FloatingActionButton(this).apply {
+            id = R.id.dialer_open
+            setImageResource(R.drawable.host_action_dial)
+            contentDescription = "拨号"
+            backgroundTintList = android.content.res.ColorStateList.valueOf(materialColor(com.google.android.material.R.attr.colorPrimaryContainer))
+            imageTintList = android.content.res.ColorStateList.valueOf(materialColor(com.google.android.material.R.attr.colorOnPrimaryContainer))
+            setOnClickListener { navigate(navigation.openDialer()) }
+        }, dp(56))
+        return PanePage(key, content, header = pageHeader(search), footer = open,
+            refresh = {
+                renderPhoneStatus()
+                renderPhoneContacts()
+                renderCallHistoryRows()
+                true
+            },
+            onGone = {
+                callSearchEdit = null
+                phoneStatusSlot = null
+                phoneContactsList = null
+                callHistoryList = null
+            })
+    }
+
+    /** What the user should know before calling: a call in progress, the old phone's state, settings still on their way. */
+    private fun renderPhoneStatus() {
+        val slot = phoneStatusSlot ?: return
+        slot.removeAllViews()
+        CallRuntime.currentSession?.takeIf { isLiveCallPhase(it.phase) }?.let { call ->
+            slot.addView(HostUi.tile(this, HostUi.Position.SINGLE, "返回通话",
+                summary = call.remoteNumber?.takeIf(String::isNotBlank)?.let { contactName(it) ?: it },
+                icon = R.drawable.call_ui_phone, trailing = HostUi.chevron(this),
+                fillAttr = com.google.android.material.R.attr.colorPrimaryContainer,
+                onClick = { showCall(call.callId) }), fullWidthParams(top = 4, bottom = 8))
+        }
+        if (session != null) slot.addView(gatewayStatusCard(compact = true))
+        ReceptionV2.describe(ReceptionV2.status(this))?.let { slot.addView(caption(it)) }
+    }
+
+    /** Matching people above the calls; with a second pane they are found there instead. */
+    private fun renderPhoneContacts() {
+        val list = phoneContactsList ?: return
+        val query = callSearchQuery.trim()
+        val matches = if (twoPanes || query.isEmpty()) emptyList()
+        else ContactDirectory.filter(contactPeople, query).flatMap { it.numbers }.take(6)
+        if (matches == shownPhoneContacts) return
+        shownPhoneContacts = matches
+        list.removeAllViews()
+        if (matches.isEmpty()) return
+        list.addView(HostUi.groupHeader(this, "联系人"))
+        matches.forEachIndexed { index, entry ->
+            list.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(64)
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                val position = HostUi.position(index, matches.size)
+                background = HostUi.tileBackground(this@MainActivity, position)
+                layoutParams = HostUi.tileParams(this@MainActivity, position)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { pickNumber(entry) }
+                addView(HostUi.avatar(this@MainActivity, entry.name, entry.normalizedNumber ?: entry.number),
+                    LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(16) })
+                val texts = column()
+                texts.addView(HostUi.title(this@MainActivity, entry.name))
+                texts.addView(HostUi.subtitle(this@MainActivity, entry.number))
+                addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            })
+        }
+    }
+
+    /** Puts a found number on the dial pad: the search has done its work. */
+    private fun pickNumber(entry: ContactEntry) {
+        callDestination = normalizeDialNumber(entry.normalizedNumber?.takeIf(String::isNotBlank) ?: entry.number)
+        if (scaffold.keyboardVisible) hideKeyboard()
+        dialerSearchEdit?.text?.clear()
+        if (twoPanes) callSearchEdit?.text?.clear()
+        padLayer?.expand()
+        if (twoPanes) updateDialPad() else {
+            navigate(navigation.openDialer())
+            updateDialPad()
+        }
+        updateContactQuery()
+    }
+
+    private fun renderCallHistoryRows() {
+        val list = callHistoryList ?: return
+        val query = callSearchQuery.trim()
+        val calls = CallHistoryCache.collapseForks(callHistory).filter { call ->
+            query.isEmpty() || listOfNotNull(call.from, call.to, call.reason).any { it.contains(query, ignoreCase = true) } ||
+                contactName(remoteNumber(call))?.let { ContactDirectory.nameMatches(it, query) } == true
+        }
+        // A sync usually brings nothing new; rows that did not change are not rebuilt under the user's finger.
+        val shown = listOf(calls, calls.map { contactName(remoteNumber(it)) }, sims.map { it.simId to it.slotIndex },
+            callHistoryCursor, callHistoryLoading, java.time.LocalDate.now())
+        if (shown == shownCallHistory) return
+        shownCallHistory = shown
+        list.removeAllViews()
+        if (calls.isEmpty()) {
+            list.addView(emptyState(if (query.isEmpty()) "暂无通话记录" else "没有匹配的通话记录", R.drawable.host_nav_phone))
+        }
+        // Google Phone groups recents by day: 今天 / 昨天 / 更早.
+        calls.groupBy { dayGroup(it.createdAt) }.forEach { (header, day) ->
+            list.addView(HostUi.groupHeader(this, header))
+            day.forEachIndexed { index, call -> list.addView(callHistoryRow(call, HostUi.position(index, day.size))) }
+        }
+        if (callHistoryCursor != null) {
+            val more = smallButton(if (callHistoryLoading) "正在载入…" else "更早通话")
+            more.isEnabled = !callHistoryLoading
+            more.setOnClickListener { loadMoreCallHistory() }
+            list.addView(more, fullWidthParams(top = 12))
+        }
+    }
+
+    private fun remoteNumber(call: RemoteCall): String =
+        (if (call.direction in setOf("incoming", "inbound")) call.from else call.to).orEmpty()
+
+    private fun callHistoryRow(call: RemoteCall, position: HostUi.Position): View {
+        val incoming = call.direction in setOf("incoming", "inbound")
+        val number = remoteNumber(call)
+        val missed = call.state == "ended" && incoming && call.answeredAt == null && call.reason != "answered_elsewhere"
+        val note = when {
+            call.reason == "answered_elsewhere" -> "其他设备已接听"
+            missed -> "未接来电"
+            call.state != "ended" -> "进行中"
+            else -> null
+        }
+        val name = contactName(number)
+        return PhoneRowView(
+            context = this,
+            name = name ?: number.ifBlank { "未知号码" },
+            detail = listOfNotNull(
+                note,
+                sims.firstOrNull { it.simId == call.simId }?.let { "SIM ${it.slotIndex + 1}" },
+                formatCallTime(call.createdAt),
+            ).joinToString(" · "),
+            missed = missed,
+            direction = when {
+                missed -> PhoneRowView.Direction.MISSED
+                incoming -> PhoneRowView.Direction.INCOMING
+                else -> PhoneRowView.Direction.OUTGOING
+            },
+            avatarName = name,
+            avatarKey = number,
+            position = position,
+            onOpen = { openCall(call) },
+            onCall = { quickDial(call) },
+        ).apply { id = R.id.call_history_item }
+    }
+
+    /**
+     * Everyone in the phone book, narrowed by the search or, without one, by
+     * what is on the dial pad. Folded, the pad is docked under the list and
+     * gives its place to the keyboard while a name is typed; unfolded it floats.
+     */
+    private fun dialerPage(key: String): PanePage {
+        val content = pageContent()
+        val granted = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        val list = column(R.id.dialer_contact_list)
+        dialerContactsList = list
+        if (granted) {
+            attachContactPicker(list, contactQuery()) { _, entry -> pickNumber(entry) }
         } else {
-            FloatingActionButton(this).apply {
-                id = R.id.dialer_open
-                setImageResource(R.drawable.host_action_dial)
-                contentDescription = "拨号"
-                backgroundTintList = containerColor
-                imageTintList = onContainer
-                setOnClickListener { navigate(navigation.openDialer()) }
+            list.addView(emptyState("允许访问联系人以查找姓名和号码。", R.drawable.ic_ui_contacts))
+            list.addView(smallButton("允许访问联系人").apply {
+                setOnClickListener { requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQUEST_CONTACTS) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        }
+        content.addView(list)
+        val header = if (twoPanes) topBar("联系人") else {
+            val search = SearchBarView(this, "搜索姓名、拼音或号码", R.id.dialer_search, dialerSearchQuery,
+                onBack = { navigate(navigation.goHome()) }) { typed ->
+                dialerSearchQuery = typed
+                updateContactQuery()
+            }
+            dialerSearchEdit = search.input
+            pageHeader(search)
+        }
+        return PanePage(key, content, header = header,
+            footer = dialPad.takeUnless { it.floating },
+            footerYieldsToKeyboard = true,
+            refresh = { granted == (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) },
+            onGone = {
+                dialerSearchEdit = null
+                dialerContactsList = null
+            })
+    }
+
+    private fun contactQuery(): String = (if (twoPanes) callSearchQuery else dialerSearchQuery).ifBlank { callDestination }
+
+    private fun updateContactQuery() {
+        contactPicker?.takeIf { it.parent != null && it.parent === dialerContactsList }?.setQuery(contactQuery())
+    }
+
+    /** SIM choice, readiness and number of the dial pad, wherever it is. */
+    private fun updateDialPad() {
+        if (scaffold.padLayer == null && dialPad.parent == null) return
+        // Removed SIMs remain in the cache for history, but are no longer
+        // choices for a new call, even when a replacement uses the same slot.
+        val lines = sims.filter { it.isCurrent }.sortedBy { it.slotIndex }
+        selectedSimId = DialerSimChoice.choose(selectedSimId, CallPreferences(this).lastDialSim, lines)
+        dialPad.setSims(lines, selectedSimId)
+        val readiness = callReadiness()
+        dialPad.setReadiness(readiness.ready, readiness.blocker ?: readiness.hint)
+        dialPad.number = callDestination
+        showMatchedContact()
+        if (session != null && callServerAvailable == null) refreshCallAvailability()
+    }
+
+    private fun showMatchedContact() = dialPad.setMatchedName(contactName(callDestination))
+
+    // Messages
+
+    private fun messagesHome(key: String): PanePage {
+        val content = pageContent()
+        val search = SearchBarView(this, "搜索短信", R.id.sms_search, searchQuery) { typed ->
+            searchQuery = typed
+            smsThreadVisibleCount = 100
+            renderSmsThreads()
+        }
+        searchEdit = search.input
+        messagesStatusSlot = column().also(content::addView)
+        smsThreadList = column(R.id.sms_thread_list).also(content::addView)
+        shownThreads = null
+        renderMessagesStatus()
+        renderSmsThreads()
+        if (session == null) content.addView(pairingPrompt("完成配对后可在这里收发短信。"))
+        // Google Messages: an extended "start chat" button that makes itself small while one reads on.
+        val compose = ExtendedFloatingActionButton(this).apply {
+            id = R.id.sms_compose_fab
+            text = "写短信"
+            setIconResource(R.drawable.host_action_compose)
+            contentDescription = "写短信"
+            backgroundTintList = android.content.res.ColorStateList.valueOf(materialColor(com.google.android.material.R.attr.colorPrimaryContainer))
+            val onContainer = android.content.res.ColorStateList.valueOf(materialColor(com.google.android.material.R.attr.colorOnPrimaryContainer))
+            iconTint = onContainer
+            setTextColor(onContainer)
+            setOnClickListener { openNewConversation() }
+        }
+        return PanePage(key, content, header = pageHeader(search), footer = floatingButton(compose, ViewGroup.LayoutParams.WRAP_CONTENT),
+            refresh = {
+                renderMessagesStatus()
+                renderSmsThreads()
+                true
+            },
+            onGone = {
+                searchEdit = null
+                smsThreadList = null
+                messagesStatusSlot = null
+            },
+            onScroll = { by -> if (by > 0) compose.shrink() else if (by < 0) compose.extend() })
+    }
+
+    private fun renderMessagesStatus() {
+        val slot = messagesStatusSlot ?: return
+        slot.removeAllViews()
+        if (session != null) slot.addView(gatewayStatusCard(compact = true))
+    }
+
+    private fun renderSmsThreads() {
+        val list = smsThreadList ?: return
+        if (session == null) {
+            list.removeAllViews()
+            shownThreads = null
+            return
+        }
+        val allThreads = smsThreadCache ?: SmsThreadIndex.build(
+            sims.flatMap { line -> database.loadMessages(line.simId) } + database.loadMessages(null),
+            smsCountryLookup()
+        ).also { smsThreadCache = it }
+        val query = searchQuery.trim()
+        val threads = if (query.isEmpty()) allThreads else SmsThreadIndex.filter(allThreads, query).toSet().let { found ->
+            allThreads.filter { thread -> thread in found || contactName(thread.peer)?.let { ContactDirectory.nameMatches(it, query) } == true }
+        }
+        val open = (navigation.destination as? HostDestination.Conversation)?.takeIf { twoPanes }
+        val openKey = open?.let { SmsThreadIndex.key(it.peer, smsCountryLookup()(it.simId)) }
+        val visible = threads.take(smsThreadVisibleCount)
+        val rows = visible.map { thread ->
+            listOf(thread.simId, thread.key, thread.latest, contactName(thread.peer), simBadgeLabel(thread.simId),
+                open != null && thread.simId == open.simId && thread.key == openKey)
+        }
+        val shown = listOf(rows, threads.size, java.time.LocalDate.now())
+        if (shown == shownThreads) return
+        shownThreads = shown
+        list.removeAllViews()
+        if (threads.isEmpty()) {
+            list.addView(emptyState(if (query.isEmpty()) "暂无短信对话" else "没有匹配的短信", R.drawable.host_nav_sms))
+            return
+        }
+        visible.forEachIndexed { index, thread ->
+            list.addView(smsThreadRow(thread, HostUi.position(index, visible.size), selected = rows[index].last() == true))
+        }
+        if (threads.size > visible.size) {
+            val more = smallButton("更多会话")
+            more.setOnClickListener { smsThreadVisibleCount += 100; renderSmsThreads() }
+            list.addView(more, fullWidthParams(top = 12))
+        }
+    }
+
+    private fun smsThreadRow(thread: SmsThread, position: HostUi.Position, selected: Boolean): View {
+        val row = LinearLayout(this).apply {
+            id = R.id.sms_thread_item
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(76)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = HostUi.tileBackground(this@MainActivity, position, if (selected) com.google.android.material.R.attr.colorSecondaryContainer
+                else com.google.android.material.R.attr.colorSurfaceContainer)
+            layoutParams = HostUi.tileParams(this@MainActivity, position)
+            isClickable = true
+            isFocusable = true
+            isSelected = selected
+            setOnClickListener {
+                selectedSimId = thread.simId
+                navigate(navigation.openConversation(thread.simId, thread.key))
             }
         }
-        val fabParams = FrameLayout.LayoutParams(
-            if (tab == HostTab.MESSAGES) ViewGroup.LayoutParams.WRAP_CONTENT else dp(56), dp(56), Gravity.TOP or Gravity.END
-        ).apply {
-            topMargin = dp(4)
-            marginEnd = dp(16)
+        val name = contactName(thread.peer)
+        row.addView(HostUi.avatar(this, name, thread.key, 48), LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(16) })
+        val textColumn = column()
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(MaterialTextView(this).apply {
+            text = name ?: thread.peer
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
+            setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurface))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(MaterialTextView(this).apply {
+            id = R.id.sms_thread_sim_badge
+            text = simBadgeLabel(thread.simId)
+            contentDescription = text.toString()
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+            setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(materialColor(com.google.android.material.R.attr.colorSurfaceContainerHighest))
+            }
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8); marginEnd = dp(8) })
+        top.addView(MaterialTextView(this).apply {
+            text = formatHistoryTime(thread.latest.createdAt)
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
+            setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+        })
+        textColumn.addView(top)
+        val summary = thread.latest.text.replace('\n', ' ').trim().ifBlank { SmsStatus.display(thread.latest.status) }
+        val prefix = if (thread.latest.direction == "inbound") "" else "你："
+        textColumn.addView(HostUi.subtitle(this, prefix + summary.take(90)).apply { setPadding(0, dp(2), 0, 0) })
+        row.addView(textColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return row
+    }
+
+    /** The second pane before a conversation is chosen. */
+    private fun conversationPlaceholder(key: String): PanePage {
+        val content = pageContent().apply { gravity = Gravity.CENTER }
+        content.addView(emptyState(if (session == null) "完成配对后可在这里收发短信。" else "选择一个会话，或写一条新短信。", R.drawable.ic_ui_chat)
+            .apply { id = R.id.detail_placeholder })
+        return PanePage(key, content, refresh = { true })
+    }
+
+    private fun conversationPage(key: String, route: HostDestination.Conversation): PanePage {
+        if (route.simId != null && selectedSimId != route.simId) selectedSimId = route.simId
+        // route.peer is a thread key or a typed recipient; both compare by key.
+        val countryIso = smsCountryLookup()(route.simId)
+        val routeKey = if (route.peer.isBlank()) "" else SmsThreadIndex.key(route.peer, countryIso)
+        val headerText = if (routeKey.isBlank()) "新短信" else SmsPeerKey.display(routeKey, countryIso)
+        val name = if (routeKey.isBlank()) null else contactName(headerText)
+        val header = topBar(name ?: headerText, subtitle = headerText.takeIf { name != null }, titleId = R.id.sms_thread_header,
+            extra = if (routeKey.isBlank()) null else
+                HostUi.avatar(this, name, routeKey, 40).apply { layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)) })
+        val content = pageContent()
+
+        val recipient = if (route.isNew) {
+            // A name finds the contact, a number is used as typed, as in the dialer.
+            val recipientField = inputField("收件人姓名或号码",
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PERSON_NAME)
+            (recipientField.editText as TextInputEditText).apply {
+                id = R.id.sms_recipient
+                setSingleLine(true)
+            }.also { content.addView(recipientField) }
+        } else null
+        val recipientContacts = if (route.isNew) column(R.id.sms_recipient_contacts).also { content.addView(it) } else null
+        val line = sims.firstOrNull { it.simId == selectedSimId }
+        val savedDraft = line?.let { database.loadDraft(it.simId) }
+        val transferred = composerTransfer
+        val draftMatches = savedDraft != null && (savedDraft.recipient == route.peer ||
+            (routeKey.isNotBlank() && SmsThreadIndex.key(savedDraft.recipient, countryIso) == routeKey))
+        val savedBody = transferred?.second ?: if (route.isNew || draftMatches) savedDraft?.text.orEmpty() else ""
+        bindingDraft = true
+        recipient?.setText(transferred?.first ?: savedDraft?.recipient.orEmpty())
+
+        val messages = column(R.id.sms_conversation_list)
+        smsConversationList = messages
+        content.addView(messages)
+        shownConversation = null
+        renderConversationMessages(route, routeKey, countryIso)
+        if (recipient != null && recipientContacts != null) bindRecipientContacts(recipient, recipientContacts)
+
+        // Google Messages: SIM switch, a pill-shaped text box and a round send button in one row.
+        val composer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            setPadding(dp(12), dp(8), dp(12), dp(12))
+            setBackgroundColor(materialColor(com.google.android.material.R.attr.colorSurface))
         }
-        frame.addView(fab, fabParams)
-        frame.minimumHeight = dp(80 + 56 + 16)
-        return frame
+        val simButton = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonTonalStyle).apply {
+            id = R.id.sms_thread_sim_selector
+            text = line?.let { "SIM ${it.slotIndex + 1}" } ?: "SIM"
+            contentDescription = line?.let { "发送线路 SIM ${it.slotIndex + 1} · ${it.label}，点按切换" } ?: "选择 SIM 卡"
+            isAllCaps = false
+            setIconResource(R.drawable.ic_ui_sim)
+            iconSize = dp(18)
+            iconPadding = dp(4)
+            cornerRadius = dp(24)
+            minWidth = 0
+            minimumWidth = 0
+            insetTop = 0
+            insetBottom = 0
+            setPadding(dp(12), 0, dp(12), 0)
+            setOnClickListener { chooseConversationSim(route) }
+        }
+        simButton.isEnabled = sims.isNotEmpty()
+        composer.addView(simButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(52)).apply { marginEnd = dp(8) })
+        val bodyInput = TextInputEditText(this).apply {
+            id = R.id.sms_body
+            hint = "短信"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            background = HostUi.pill(this@MainActivity)
+            minHeight = dp(52)
+            minLines = 1
+            maxLines = 4
+            gravity = Gravity.TOP or Gravity.START
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
+            setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurface))
+            setHintTextColor(materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+            setText(savedBody)
+        }
+        composerTransfer = null
+        composeRecipient = recipient
+        composeBody = bodyInput
+        draftSimId = selectedSimId
+        bindingDraft = false
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                updateSendButtonState()
+                saveVisibleDraft()
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        }
+        recipient?.addTextChangedListener(watcher)
+        bodyInput.addTextChangedListener(watcher)
+        composer.addView(bodyInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val send = MaterialButton(this).apply {
+            id = R.id.sms_thread_send
+            contentDescription = "发送"
+            setIconResource(R.drawable.ic_ui_send)
+            iconSize = dp(22)
+            iconPadding = 0
+            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+            cornerRadius = dp(26)
+            insetTop = 0
+            insetBottom = 0
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            Motion.press(this)
+            setOnClickListener {
+                val selected = sims.firstOrNull { it.simId == selectedSimId }
+                if (selected == null) {
+                    showToast("请选择 SIM 卡。")
+                    return@setOnClickListener
+                }
+                if (recipient != null) {
+                    val typed = recipient.text?.toString().orEmpty()
+                    val number = resolveRecipient(typed)
+                    if (number == null) {
+                        showToast("请从联系人中选择收件人，或输入号码。")
+                        return@setOnClickListener
+                    }
+                    if (number != typed) recipient.setText(number)
+                }
+                confirmSend(selected, recipient?.text?.toString() ?: route.peer, bodyInput.text?.toString().orEmpty())
+            }
+        }
+        smsThreadSendButton = send
+        composer.addView(send, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(8) })
+        updateSendButtonState()
+        val shownLine = line
+        return PanePage(key, content, header = header, footer = composer, startAtEnd = !route.isNew,
+            refresh = {
+                // Another line, name or number format changes more than the messages.
+                val current = sims.firstOrNull { it.simId == selectedSimId }
+                val same = composerTransfer == null && draftSimId == selectedSimId && current?.simId == shownLine?.simId &&
+                    current?.slotIndex == shownLine?.slotIndex && current?.label == shownLine?.label &&
+                    smsCountryLookup()(route.simId) == countryIso && (routeKey.isBlank() || contactName(headerText) == name) &&
+                    (recipientContacts == null || (contactPicker?.parent === recipientContacts) ==
+                        (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED))
+                if (same) {
+                    simButton.isEnabled = sims.isNotEmpty()
+                    renderConversationMessages(route, routeKey, countryIso)
+                    updateSendButtonState()
+                }
+                same
+            },
+            onGone = {
+                composeRecipient = null
+                composeBody = null
+                smsConversationList = null
+                smsThreadSendButton = null
+                recipientContactsUpdate = null
+            })
+    }
+
+    private fun renderConversationMessages(route: HostDestination.Conversation, routeKey: String, countryIso: String?) {
+        val list = smsConversationList ?: return
+        val records = if (routeKey.isBlank()) emptyList() else {
+            val peerKeys = HashMap<String, String>()
+            (if (route.simId == null) database.loadMessages(null) else database.loadMessages(route.simId))
+                .filter { peerKeys.getOrPut(it.peerAddress()) { SmsThreadIndex.key(it.peerAddress(), countryIso) } == routeKey }
+                .sortedBy { timestampMillis(it.createdAt) }
+        }
+        val before = shownConversation
+        val shown = records to smsConversationVisibleCount
+        if (shown == before) return
+        shownConversation = shown
+        list.removeAllViews()
+        if (records.isEmpty()) {
+            if (!route.isNew) list.addView(emptyState(if (route.simId == null) "此对话的 SIM 卡未知。选择线路后才能发送。" else "开始对话", R.drawable.ic_ui_chat))
+            return
+        }
+        val visibleRecords = records.takeLast(smsConversationVisibleCount)
+        if (records.size > visibleRecords.size) {
+            val earlier = smallButton("较早短信")
+            earlier.setOnClickListener { smsConversationVisibleCount += 100; renderCurrentScreen() }
+            list.addView(earlier)
+        }
+        var previousDay: String? = null
+        visibleRecords.forEach { message ->
+            val day = conversationDay(message.createdAt)
+            if (day != previousDay) {
+                list.addView(MaterialTextView(this).apply {
+                    text = day
+                    gravity = Gravity.CENTER
+                    setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
+                    setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+                    setPadding(0, dp(16), 0, dp(8))
+                }, fullWidthParams())
+                previousDay = day
+            }
+            list.addView(conversationMessage(message))
+        }
+        if (before != null && records.size > before.first.size && records.last() !in before.first) {
+            list.getChildAt(list.childCount - 1)?.let { Motion.rise(it, 24f) }
+        }
+    }
+
+    // Settings
+
+    private fun defaultSettingsSection(): SettingsSection = SettingsSection.SERVER
+
+    /** The old phone's state, then where everything else is; details are one tap further. */
+    private fun settingsHome(key: String): PanePage {
+        val content = pageContent(top = 0)
+        content.addView(MaterialTextView(this).apply {
+            text = "设置"
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineMedium)
+            setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurface))
+            setPadding(dp(4), dp(20), dp(8), dp(12))
+            ViewCompat.setAccessibilityHeading(this, true)
+        })
+        val shownMessage = settingsMessage
+        if (session == null && !twoPanes) addPairing(content)
+        val rest = column().also(content::addView)
+        fillSettingsHome(rest)
+        return PanePage(key, content, refresh = {
+            // A new message belongs above the pairing form, whose text must otherwise stay as typed.
+            if (session == null && !twoPanes && shownMessage != settingsMessage) false else {
+                rest.removeAllViews()
+                fillSettingsHome(rest)
+                true
+            }
+        })
+    }
+
+    private fun fillSettingsHome(content: LinearLayout) {
+        if (session != null) content.addView(gatewayStatusCard(compact = false))
+        val open = when (val destination = navigation.destination) {
+            is HostDestination.Settings -> destination.section
+            else -> defaultSettingsSection()
+        }.takeIf { twoPanes }
+        val sections = SettingsSection.values().filter { section ->
+            when (section) {
+                SettingsSection.SERVER -> session != null || twoPanes
+                SettingsSection.DEVICES -> session != null
+                else -> true
+            }
+        }
+        if (session == null) content.addView(HostUi.groupHeader(this, "本机"))
+        sections.forEachIndexed { index, section ->
+            content.addView(HostUi.tile(this, HostUi.position(index, sections.size), settingsTitle(section),
+                summary = settingsSummary(section), icon = settingsIcon(section),
+                trailing = if (twoPanes) null else HostUi.chevron(this),
+                fillAttr = if (section == open) com.google.android.material.R.attr.colorSecondaryContainer
+                    else com.google.android.material.R.attr.colorSurfaceContainer,
+                onClick = { navigate(navigation.openSettings(section)) }).apply {
+                id = settingsTileId(section)
+                isSelected = section == open
+            })
+        }
+        content.addView(HostUi.groupHeader(this, "备份"))
+        content.addView(HostUi.tile(this, HostUi.Position.FIRST, "全量备份与恢复",
+            icon = R.drawable.ic_ui_archive,
+            trailing = HostUi.chevron(this),
+            onClick = { startActivity(Intent(this, com.callagent.host.backup.HostFullBackupActivity::class.java)) }
+        ).apply { id = R.id.full_backup_entry })
+        content.addView(HostUi.tile(this, HostUi.Position.LAST, "短信备份与归档",
+            icon = R.drawable.ic_ui_archive,
+            trailing = HostUi.chevron(this),
+            onClick = { startActivity(Intent(this, com.callagent.host.backup.HostSmsBackupActivity::class.java)) }
+        ).apply {
+            id = R.id.sms_backup_archive_entry
+            contentDescription = "短信备份与归档"
+        })
+    }
+
+    private fun settingsTileId(section: SettingsSection): Int = when (section) {
+        SettingsSection.SERVER -> R.id.settings_section_server
+        SettingsSection.DEVICES -> R.id.settings_section_devices
+        SettingsSection.RECEPTION -> R.id.settings_section_reception
+        SettingsSection.PERMISSIONS -> R.id.settings_section_permissions
+        SettingsSection.DIAGNOSTICS -> R.id.settings_section_diagnostics
+    }
+
+    private fun settingsTitle(section: SettingsSection): String = when (section) {
+        SettingsSection.SERVER -> if (session == null) "服务器与配对" else "服务器与节点"
+        SettingsSection.DEVICES -> "已配对设备"
+        SettingsSection.RECEPTION -> "接收与省电"
+        SettingsSection.PERMISSIONS -> "通知与权限"
+        SettingsSection.DIAGNOSTICS -> "诊断"
+    }
+
+    private fun settingsIcon(section: SettingsSection): Int = when (section) {
+        SettingsSection.SERVER -> R.drawable.ic_ui_server
+        SettingsSection.DEVICES -> R.drawable.ic_ui_device
+        SettingsSection.RECEPTION -> R.drawable.ic_ui_reception
+        SettingsSection.PERMISSIONS -> R.drawable.ic_ui_notifications
+        SettingsSection.DIAGNOSTICS -> R.drawable.ic_ui_diagnostics
+    }
+
+    /** The one thing about a section worth knowing without opening it. */
+    private fun settingsSummary(section: SettingsSection): String = when (section) {
+        SettingsSection.SERVER -> session?.let { paired ->
+            val nodes = HostNodes.nodes(this).size
+            HostNodes.hostLabel(paired.apiBaseUrl) + if (nodes >= 2) " · 共 $nodes 个节点" else ""
+        } ?: "尚未配对"
+        SettingsSection.DEVICES -> pairedHosts.count { it.inUse(System.currentTimeMillis()) }
+            .takeIf { pairedHostsAvailable == true && it > 0 }?.let { "$it 台设备" } ?: "查看与解除配对"
+        SettingsSection.RECEPTION -> session?.let { paired ->
+            val calls = CallPreferences(this).enabledFor(paired)
+            val sms = runCatching { HostBackgroundRuntime.snapshot(this) }.getOrNull()?.enabled == true
+            when {
+                calls && sms -> "后台接收来电和短信"
+                calls -> "后台只接收来电"
+                sms -> "后台只接收短信"
+                else -> "后台不接收"
+            }
+        } ?: if (com.callagent.host.calls.StandbyPowerPolicy.sleepyListening(this)) "省电接听已开启" else "省电接听已关闭"
+        SettingsSection.PERMISSIONS -> missingPermissions().let { missing ->
+            if (missing.isEmpty()) "全部已允许" else "${missing.joinToString("、")}未允许"
+        }
+        SettingsSection.DIAGNOSTICS -> if (session == null) "待机统计、运行日志" else "测试通话、待机统计、运行日志"
+    }
+
+    private fun missingPermissions(): List<String> {
+        val status = runCatching { HostBackgroundRuntime.snapshot(this) }.getOrNull()
+        return listOfNotNull(
+            "通知".takeIf { status?.notificationsEnabled != true },
+            "全屏来电".takeIf { Build.VERSION.SDK_INT >= 34 && !CallNotificationManager.fullScreenAllowed(this) },
+            "电池豁免".takeIf { status?.batteryExempt != true },
+            "联系人".takeIf { checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED },
+        )
+    }
+
+    private fun settingsPage(key: String, section: SettingsSection): PanePage {
+        val content = pageContent()
+        val shownMessage = settingsMessage
+        if (session == null && section == SettingsSection.SERVER) {
+            addPairing(content)
+            return PanePage(key, content, header = topBar(settingsTitle(section)), refresh = { shownMessage == settingsMessage })
+        }
+        settingsMessage?.let { content.addView(messageCard(it, error = true)) }
+        val refresh: () -> Boolean = when (section) {
+            SettingsSection.SERVER -> addServerSettings(content)
+            SettingsSection.DEVICES -> addDeviceSettings(content)
+            SettingsSection.RECEPTION -> addReceptionSettings(content)
+            SettingsSection.PERMISSIONS -> {
+                val tiles = column().also(content::addView)
+                addPermissionSettings(tiles)
+                ({ tiles.removeAllViews(); addPermissionSettings(tiles); true })
+            }
+            SettingsSection.DIAGNOSTICS -> { addDiagnosticSettings(content); { true } }
+        }
+        return PanePage(key, content, header = topBar(settingsTitle(section)),
+            refresh = { shownMessage == settingsMessage && refresh() },
+            onGone = {
+                backgroundSwitch = null
+                backgroundSummary = null
+                backgroundRestartButton = null
+            })
+    }
+
+    private fun addPairing(content: LinearLayout) {
+        settingsMessage?.let { content.addView(messageCard(it, error = true)) }
+        content.addView(HostUi.groupHeader(this, "服务器与配对").apply { id = R.id.settings_pairing_section })
+        val form = column().apply {
+            setPadding(dp(16), dp(16), dp(16), dp(12))
+            background = HostUi.tileBackground(this@MainActivity, HostUi.Position.SINGLE)
+            layoutParams = HostUi.tileParams(this@MainActivity, HostUi.Position.SINGLE)
+        }
+        form.addView(body("连接服务器以使用远程电话和短信。", selectable = false))
+        addPairingForm(form)
+        content.addView(form)
+    }
+
+    /** Returns how to bring the page up to date; false from it asks for a rebuild. */
+    private fun addServerSettings(content: LinearLayout): () -> Boolean {
+        content.addView(HostUi.tile(this, HostUi.Position.SINGLE,
+            title = session?.apiBaseUrl.orEmpty(),
+            summary = "账号 ${shortId(session?.ownerId.orEmpty())}",
+            icon = R.drawable.ic_ui_server))
+        addServerNodes(content)
+        val shownUrl = session?.apiBaseUrl
+        return update@{
+            if (session?.apiBaseUrl != shownUrl) return@update false
+            val nodes = HostNodes.nodes(this)
+            val nodeList = content.findViewById<NodeListView>(R.id.settings_node_list)
+            val pushTile = content.findViewById<View>(R.id.settings_node_push)
+            if (nodes.size >= 2) {
+                nodeList != null && nodeList.submit(serverNodeRows(nodes))
+            } else {
+                val instance = session?.sessionInstanceId
+                if (nodeList != null || (pushTile == null) != (instance == null)) return@update false
+                if (pushTile != null && instance != null) replaceInParent(pushTile, singleNodePushTile(instance))
+                true
+            }
+        }
+    }
+
+    private fun addDeviceSettings(content: LinearLayout): () -> Boolean {
+        val devices = column(R.id.settings_device_list).also(content::addView)
+        fillPairedDevices(devices)
+        content.addView(HostUi.groupHeader(this, "此手机"))
+        content.addView(HostUi.tile(this, HostUi.Position.SINGLE, "解除此手机配对",
+            icon = R.drawable.ic_ui_link_off,
+            onClick = { confirmUnpair() }).apply {
+            id = R.id.settings_unpair
+            (getChildAt(1) as? LinearLayout)?.getChildAt(0)?.let { (it as? TextView)?.setTextColor(materialColor(androidx.appcompat.R.attr.colorError)) }
+        })
+        return {
+            devices.removeAllViews()
+            fillPairedDevices(devices)
+            true
+        }
+    }
+
+    private fun addReceptionSettings(content: LinearLayout): () -> Boolean {
+        val pairedSession = session
+        val incomingToggle = if (pairedSession == null) null else {
+            content.addView(HostUi.groupHeader(this, "后台接收"))
+            addBackgroundReceptionSettings(content, pairedSession)
+        }
+        content.addView(HostUi.groupHeader(this, "省电"))
+        val power = column().also(content::addView)
+        addPowerSettings(power)
+        return {
+            power.removeAllViews()
+            addPowerSettings(power)
+            if (pairedSession != null && incomingToggle != null) {
+                // Moving the switch to what is already saved asks for nothing.
+                incomingToggle.isChecked = CallPreferences(this).enabledFor(pairedSession)
+                refreshBackgroundStatus()
+            }
+            true
+        }
+    }
+
+    private fun addBackgroundReceptionSettings(content: LinearLayout, pairedSession: HostSession): MaterialSwitch {
+        val incomingToggle = MaterialSwitch(this).apply {
+            id = R.id.settings_incoming_calls
+            contentDescription = "后台来电接收"
+            isSaveEnabled = false
+            isChecked = CallPreferences(this@MainActivity).enabledFor(pairedSession)
+        }
+        incomingToggle.setOnCheckedChangeListener { _, checked ->
+            if (checked == CallPreferences(this).enabledFor(pairedSession)) return@setOnCheckedChangeListener
+            val accepted = if (checked) {
+                CallRuntime.enableForegroundListening(this@MainActivity)
+            } else {
+                CallRuntime.disableForegroundListening(this@MainActivity, byUser = true)
+                true
+            }
+            if (!accepted && checked) showToast("无法启动后台来电接收。")
+        }
+        content.addView(HostUi.tile(this, HostUi.Position.FIRST, "后台来电接收",
+            summary = "关闭后仍可主动拨号和收发短信",
+            icon = R.drawable.host_nav_phone,
+            trailing = incomingToggle,
+            onClick = { incomingToggle.isChecked = !incomingToggle.isChecked }))
+
+        val syncStatus = runCatching { HostBackgroundRuntime.snapshot(this) }.getOrNull()
+        val syncToggle = MaterialSwitch(this).apply {
+            id = R.id.settings_background_sync
+            contentDescription = "后台短信同步"
+            isSaveEnabled = false
+            isChecked = syncStatus?.enabled == true
+        }
+        syncToggle.setOnCheckedChangeListener { _, checked ->
+            val accepted = runCatching { HostBackgroundRuntime.setEnabled(this@MainActivity, checked) }.getOrDefault(false)
+            if (!accepted) showToast(if (checked) "后台同步无法启动，请检查通知权限。" else "无法停止后台同步。")
+            refreshBackgroundStatus()
+        }
+        content.addView(HostUi.tile(this, HostUi.Position.LAST, "后台短信同步",
+            summary = "在后台同步消息并提醒新短信",
+            icon = R.drawable.host_nav_sms,
+            trailing = syncToggle,
+            onClick = { syncToggle.isChecked = !syncToggle.isChecked }))
+
+        backgroundSwitch = syncToggle
+        backgroundSummary = caption("")
+        content.addView(backgroundSummary)
+        backgroundRestartButton = smallButton("重新启动后台同步").apply {
+            setOnClickListener {
+                val accepted = runCatching { HostBackgroundRuntime.setEnabled(this@MainActivity, true) }.getOrDefault(false)
+                if (!accepted) showToast("后台同步无法启动，请检查通知权限。")
+                refreshBackgroundStatus()
+            }
+        }
+        content.addView(backgroundRestartButton)
+        updateBackgroundCard(syncStatus)
+        return incomingToggle
+    }
+
+    private fun updateBackgroundCard(status: BackgroundStatus?) {
+        if (status == null) {
+            backgroundSummary?.text = "后台服务状态暂不可用。"
+            return
+        }
+        backgroundSwitch?.let { toggle ->
+            if (toggle.isChecked != status.enabled) {
+                toggle.setOnCheckedChangeListener(null)
+                toggle.isChecked = status.enabled
+                toggle.setOnCheckedChangeListener { _, checked ->
+                    val accepted = runCatching { HostBackgroundRuntime.setEnabled(this, checked) }.getOrDefault(false)
+                    if (!accepted) showToast(if (checked) "后台服务无法启动，请检查通知权限。" else "无法停止后台接收。")
+                    refreshBackgroundStatus()
+                }
+            }
+        }
+        backgroundRestartButton?.visibility = if (status.enabled && !status.running) View.VISIBLE else View.GONE
+        val lastSync = if (status.lastSyncAt > 0L) {
+            java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(status.lastSyncAt))
+        } else "尚未同步"
+        backgroundSummary?.text = listOfNotNull(
+            if (status.enabled) (if (status.running) "正在运行" else "未运行") + " · " + localizedConnectionLabel(status.connectionLabel) else null,
+            "上次同步：$lastSync",
+            status.issue?.takeIf(String::isNotBlank),
+        ).joinToString("\n")
+    }
+
+    private fun addPowerSettings(content: LinearLayout) {
+        val sleepy = com.callagent.host.calls.StandbyPowerPolicy.sleepyListening(this)
+        content.addView(HostUi.tile(this, HostUi.Position.FIRST, "省电接听",
+            summary = if (sleepy) "已开启" else "已关闭 · 兼容接听",
+            icon = R.drawable.ic_ui_battery,
+            onClick = {
+                MaterialAlertDialogBuilder(this).setTitle("省电接听")
+                    .setMessage("开启后，空闲监听不再一直持有唤醒锁：手机每分钟由系统闹钟短暂唤醒一次，向节点续期接听资格并检查来电；" +
+                        "来电提示通过 WebSocket 或 FCM 推送到达时会立即唤醒手机。\n\n" +
+                        "若所有节点都支持推送休眠（SoulGem 新版）且最近确实收到过它们的推送，唤醒间隔放宽到 10 分钟，来电完全靠推送唤醒。\n\n" +
+                        "只有 WebSocket 已连接或推送已登记时才生效，否则自动使用兼容接听。若系统推迟闹钟导致资格可能过期，" +
+                        "会自动改回兼容接听 30 分钟。WebSocket 断开且推送也没送达时，个别来电可能比兼容模式更容易漏接。")
+                    .setPositiveButton(if (sleepy) "改用兼容接听" else "开启省电接听") { _, _ ->
+                        com.callagent.host.calls.StandbyPowerPolicy.setSleepyListening(this, !sleepy)
+                        renderCurrentScreen()
+                    }.setNegativeButton("取消", null).show()
+            }).apply { id = R.id.settings_sleepy_listening })
+        content.addView(HostUi.tile(this, HostUi.Position.LAST, "故障退避省电",
+            summary = if (com.callagent.host.calls.StandbyPowerPolicy.releaseDuringFailure(this)) "已开启" else "已关闭",
+            icon = R.drawable.ic_ui_refresh,
+            onClick = {
+                val enabled = com.callagent.host.calls.StandbyPowerPolicy.releaseDuringFailure(this)
+                MaterialAlertDialogBuilder(this).setTitle("故障退避省电")
+                    .setMessage("连续连接失败且无通话时释放空闲信令锁。失败期间按 1、2、4、8 分钟、之后每 15 分钟在深睡中也会重试一次，并请系统重新检测网络；网络重新可用（例如出隧道后信号恢复）时立即重连。服务器本身恢复而网络无变化时，最迟约 15 分钟后重连，其间可能漏接来电。正常在线接听仍保留兼容锁。")
+                    .setPositiveButton(if (enabled) "关闭" else "开启") { _, _ ->
+                        com.callagent.host.calls.StandbyPowerPolicy.setReleaseDuringFailure(this, !enabled)
+                        renderCurrentScreen()
+                    }.setNegativeButton("取消", null).show()
+            }))
+    }
+
+    private fun addDiagnosticSettings(content: LinearLayout) {
+        if (session != null) {
+            content.addView(HostUi.tile(this, HostUi.Position.FIRST, "测试通话",
+                summary = "Homura 打来一通播放音乐的虚拟来电，用来检查接通速度和音质；不占用 SIM 卡",
+                icon = R.drawable.call_ui_phone,
+                onClick = { requestTestCall() }).apply { id = R.id.settings_test_call })
+        }
+        content.addView(HostUi.tile(this, if (session != null) HostUi.Position.MIDDLE else HostUi.Position.FIRST, "待机统计",
+            summary = "唤醒锁、请求次数和推送到达情况",
+            icon = R.drawable.ic_ui_diagnostics,
+            onClick = {
+                val report = com.callagent.host.data.StandbyDiagnostics.export(this)
+                MaterialAlertDialogBuilder(this).setTitle("待机统计")
+                    .setMessage(com.callagent.host.data.StandbyDiagnostics.summary(this)).setPositiveButton("关闭", null)
+                    .setNeutralButton("分享统计") { _, _ ->
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, report)
+                        }, "导出待机统计"))
+                    }.show()
+            }))
+        content.addView(HostUi.tile(this, HostUi.Position.LAST, "运行日志",
+            summary = "来电、拨号、推送与呼叫控制的经过；不含号码和短信内容",
+            icon = R.drawable.ic_ui_archive,
+            onClick = { showRunLog() }).apply { id = R.id.settings_run_log })
+    }
+
+    /** Replaces only the visible status card, e.g. so "last seen" ages without rebuilding lists. */
+    private fun refreshGatewayStatusCard() {
+        val current = scaffold.findViewById<View>(R.id.gateway_status_card) ?: return
+        replaceInParent(current, gatewayStatusCard(compact = current.tag as? Boolean ?: true))
     }
 
     /** Remote old-phone status: compact strip on home tabs, full card in settings. */
@@ -841,45 +1871,6 @@ class MainActivity : AppCompatActivity() {
             tag = compact
             layoutParams = fullWidthParams(bottom = 12)
         }
-    }
-
-    /** Replace only the visible status card, e.g. so "last seen" ages without rebuilding lists. */
-    private fun refreshGatewayStatusCard() {
-        val current = adaptiveHost?.findViewById<View>(R.id.gateway_status_card) ?: return
-        val parent = current.parent as? ViewGroup ?: return
-        val index = parent.indexOfChild(current)
-        parent.removeViewAt(index)
-        parent.addView(gatewayStatusCard(compact = current.tag as? Boolean ?: true), index)
-    }
-
-    private fun renderPhoneHome(content: LinearLayout) {
-        val search = roundedSearchField("搜索联系人和号码", R.id.call_history_search)
-        search.setText(callSearchQuery)
-        callSearchEdit = search
-        content.addView(search)
-        if (session != null) content.addView(gatewayStatusCard(compact = true))
-        ReceptionV2.describe(ReceptionV2.status(this))?.let { line ->
-            content.addView(body(line))
-        }
-        phoneContactsList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(phoneContactsList)
-        callHistoryList = LinearLayout(this).apply {
-            id = R.id.call_history_list
-            orientation = LinearLayout.VERTICAL
-        }
-        content.addView(callHistoryList)
-        search.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                callSearchQuery = s?.toString().orEmpty()
-                renderCallHistoryRows()
-                queryPhoneContacts(callSearchQuery)
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
-        renderCallHistoryRows()
-        if (callSearchQuery.isNotBlank()) queryPhoneContacts(callSearchQuery)
-        if (session == null) content.addView(pairingPrompt("完成配对后，通话记录会显示在这里。"))
     }
 
     /** Empty-state card pointing an unpaired phone at Settings. */
@@ -899,89 +1890,6 @@ class MainActivity : AppCompatActivity() {
         }
         settings.setOnClickListener { navigate(navigation.selectTab(HostTab.SETTINGS)) }
         addView(settings)
-    }
-
-    private fun renderMessagesHome(content: LinearLayout) {
-        val search = roundedSearchField("搜索短信", R.id.sms_search)
-        search.setText(searchQuery)
-        searchEdit = search
-        content.addView(search)
-        if (session != null) content.addView(gatewayStatusCard(compact = true))
-        smsThreadList = LinearLayout(this).apply {
-            id = R.id.sms_thread_list
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(4), 0, 0)
-        }
-        smsList = smsThreadList
-        content.addView(smsThreadList)
-        search.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, count: Int, before: Int) {
-                searchQuery = s?.toString().orEmpty()
-                smsThreadVisibleCount = 100
-                renderSmsThreads()
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
-        renderSmsThreads()
-        if (session == null) content.addView(pairingPrompt("完成配对后可在这里收发短信。"))
-    }
-
-    private fun renderCallHistoryRows() {
-        val list = callHistoryList ?: return
-        list.removeAllViews()
-        val query = callSearchQuery.trim().lowercase()
-        val filtered = CallHistoryCache.collapseForks(callHistory).filter { call ->
-            query.isBlank() || listOfNotNull(call.from, call.to, call.reason).any { it.lowercase().contains(query) }
-        }
-        if (filtered.isEmpty()) {
-            list.addView(emptyState("暂无通话记录"))
-        } else {
-            // Google Phone groups recents by day: 今天 / 昨天 / 更早.
-            filtered.groupBy { dayGroup(it.createdAt) }.forEach { (header, calls) ->
-                list.addView(HostUi.groupHeader(this, header))
-                calls.forEachIndexed { index, call ->
-                    val incoming = call.direction in setOf("incoming", "inbound")
-                    val number = if (incoming) call.from.orEmpty() else call.to.orEmpty()
-                    val missed = call.state == "ended" && incoming && call.answeredAt == null && call.reason != "answered_elsewhere"
-                    val note = when {
-                        call.reason == "answered_elsewhere" -> "其他设备已接听"
-                        missed -> "未接来电"
-                        call.state != "ended" -> "进行中"
-                        else -> null
-                    }
-                    val name = contactName(number)
-                    val detail = listOfNotNull(
-                        note,
-                        sims.firstOrNull { it.simId == call.simId }?.let { "SIM ${it.slotIndex + 1}" },
-                        formatCallTime(call.createdAt),
-                    ).joinToString(" · ")
-                    val row = PhoneRowView(
-                        context = this,
-                        name = name ?: number.ifBlank { "未知号码" },
-                        detail = detail,
-                        missed = missed,
-                        direction = when {
-                            missed -> PhoneRowView.Direction.MISSED
-                            incoming -> PhoneRowView.Direction.INCOMING
-                            else -> PhoneRowView.Direction.OUTGOING
-                        },
-                        avatarName = name,
-                        avatarKey = number,
-                        position = HostUi.position(index, calls.size),
-                        onOpen = { openCall(call) },
-                        onCall = { quickDial(call) },
-                    ).apply { id = R.id.call_history_item }
-                    list.addView(row)
-                }
-            }
-        }
-        if (callHistoryCursor != null) {
-            val more = smallButton(if (callHistoryLoading) "正在载入…" else "更早通话")
-            more.isEnabled = !callHistoryLoading
-            more.setOnClickListener { loadMoreCallHistory() }
-            list.addView(more)
-        }
     }
 
     /** The trailing call button dials the same number on the same SIM at once, like Google Phone. */
@@ -1013,18 +1921,16 @@ class MainActivity : AppCompatActivity() {
         java.text.SimpleDateFormat(if (today) "HH:mm" else "M月d日", java.util.Locale.getDefault()).format(java.util.Date(millis))
     }.getOrDefault(value.take(16))
 
-    private fun emptyState(message: String): View = body(message, selectable = false).apply {
-        gravity = Gravity.CENTER
-        setPadding(dp(16), dp(32), dp(16), dp(32))
-        layoutParams = fullWidthParams()
+    private fun showCall(callId: String) {
+        startActivity(Intent(this, CallActionActivity::class.java)
+            .setAction(CallActionActivity.ACTION_SHOW_CALL)
+            .putExtra(CallActionActivity.EXTRA_CALL_ID, callId))
     }
 
     private fun openCall(call: RemoteCall) {
         val active = CallRuntime.currentSession?.takeIf { it.callId == call.callId && isLiveCallPhase(it.phase) }
         if (active != null) {
-            startActivity(Intent(this, CallActionActivity::class.java)
-                .setAction(CallActionActivity.ACTION_SHOW_CALL)
-                .putExtra(CallActionActivity.EXTRA_CALL_ID, call.callId))
+            showCall(call.callId)
             return
         }
         val number = if (call.direction in setOf("incoming", "inbound")) call.from else call.to
@@ -1032,6 +1938,8 @@ class MainActivity : AppCompatActivity() {
         selectedSimId = sims.firstOrNull { it.simId == call.simId }?.simId
         callDestination = normalizeDialNumber(number)
         navigate(navigation.openDialer())
+        updateDialPad()
+        updateContactQuery()
     }
 
     private fun contactName(number: String): String? {
@@ -1050,12 +1958,10 @@ class MainActivity : AppCompatActivity() {
             contactPeople = loaded
             contactPicker?.setPeople(loaded)
             recipientContactsUpdate?.invoke()
-            // Names now resolve in history, threads and headers; the pickers update themselves.
-            if (changed && navigation.destination !is HostDestination.Dialer && !isNewConversation()) renderCurrentScreen()
+            // Names now resolve in history, threads, headers and on the dial pad; the pickers update themselves.
+            if (changed) renderCurrentScreen()
         }
     }
-
-    private fun isNewConversation(): Boolean = (navigation.destination as? HostDestination.Conversation)?.isNew == true
 
     /**
      * The shared phone book, moved into [container]. [onPick] receives the
@@ -1070,84 +1976,6 @@ class MainActivity : AppCompatActivity() {
         container.addView(picker, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         if (!contactsLoaded) loadContacts()
         return picker
-    }
-
-    private fun renderSmsThreads() {
-        val list = smsThreadList ?: return
-        list.removeAllViews()
-        if (session == null) {
-            list.addView(body("本机导入的短信归档可在设置中查看。"))
-            return
-        }
-        val allThreads = smsThreadCache ?: SmsThreadIndex.build(
-            sims.flatMap { line -> database.loadMessages(line.simId) } + database.loadMessages(null),
-            smsCountryLookup()
-        ).also { smsThreadCache = it }
-        val threads = SmsThreadIndex.filter(allThreads, searchQuery)
-        if (threads.isEmpty()) {
-            list.addView(emptyState("暂无短信对话"))
-        } else {
-            val visibleThreads = threads.take(smsThreadVisibleCount)
-            visibleThreads.forEachIndexed { index, thread ->
-                val position = HostUi.position(index, visibleThreads.size)
-                val row = LinearLayout(this).apply {
-                    id = R.id.sms_thread_item
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    minimumHeight = dp(76)
-                    setPadding(dp(16), dp(12), dp(16), dp(12))
-                    background = HostUi.tileBackground(this@MainActivity, position)
-                    layoutParams = HostUi.tileParams(this@MainActivity, position)
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        selectedSimId = thread.simId
-                        navigate(navigation.openConversation(thread.simId, thread.key))
-                    }
-                }
-                val name = contactName(thread.peer)
-                row.addView(HostUi.avatar(this, name, thread.key, 48), LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(16) })
-                val textColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                val peer = MaterialTextView(this).apply {
-                    text = name ?: thread.peer
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
-                    setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurface))
-                }
-                top.addView(peer, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                val badge = MaterialTextView(this).apply {
-                    id = R.id.sms_thread_sim_badge
-                    text = simBadgeLabel(thread.simId)
-                    contentDescription = text.toString()
-                    setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
-                    setTextColor(materialColor(com.google.android.material.R.attr.colorOnSecondaryContainer))
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(8).toFloat()
-                        setColor(materialColor(com.google.android.material.R.attr.colorSecondaryContainer))
-                    }
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
-                }
-                top.addView(badge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8); marginEnd = dp(8) })
-                top.addView(MaterialTextView(this).apply {
-                    text = formatHistoryTime(thread.latest.createdAt)
-                    setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
-                    setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
-                })
-                textColumn.addView(top)
-                val summary = thread.latest.text.replace('\n', ' ').trim().ifBlank { SmsStatus.display(thread.latest.status) }
-                val prefix = if (thread.latest.direction == "inbound") "" else "你："
-                textColumn.addView(HostUi.subtitle(this, prefix + summary.take(90)).apply { setPadding(0, dp(2), 0, 0) })
-                row.addView(textColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                list.addView(row)
-            }
-            if (threads.size > visibleThreads.size) {
-                val more = smallButton("更多会话")
-                more.setOnClickListener { smsThreadVisibleCount += 100; renderSmsThreads() }
-                list.addView(more)
-            }
-        }
     }
 
     /**
@@ -1183,94 +2011,6 @@ class MainActivity : AppCompatActivity() {
         java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(date)
     }.getOrDefault(value.take(16))
 
-    private fun divider(): View = View(this).apply {
-        setBackgroundColor(materialColor(com.google.android.material.R.attr.colorOutlineVariant))
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { marginStart = dp(72) }
-    }
-
-    private fun selectableItemBackground(): android.graphics.drawable.Drawable? =
-        android.util.TypedValue().let { value ->
-            theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true)
-            if (value.resourceId != 0) ContextCompat.getDrawable(this, value.resourceId) else null
-        }
-
-    private fun renderSettingsHome(content: LinearLayout) {
-        content.addView(title("设置"))
-        settingsMessage?.let { content.addView(messageCard(it, error = true)) }
-        if (session == null) {
-            content.addView(HostUi.groupHeader(this, "服务器与配对").apply { id = R.id.settings_pairing_section })
-            val form = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(16), dp(16), dp(12))
-                background = HostUi.tileBackground(this@MainActivity, HostUi.Position.SINGLE)
-                layoutParams = HostUi.tileParams(this@MainActivity, HostUi.Position.SINGLE)
-            }
-            form.addView(body("连接服务器以使用远程电话和短信。", selectable = false))
-            addPairingForm(form)
-            content.addView(form)
-        } else {
-            content.addView(HostUi.groupHeader(this, "服务器"))
-            content.addView(HostUi.tile(this, HostUi.Position.SINGLE,
-                title = session?.apiBaseUrl.orEmpty(),
-                summary = "账号 ${shortId(session?.ownerId.orEmpty())}",
-                icon = R.drawable.ic_ui_server))
-            addServerNodes(content)
-            content.addView(HostUi.groupHeader(this, "已配对设备"))
-            val devices = LinearLayout(this).apply {
-                id = R.id.settings_device_list
-                orientation = LinearLayout.VERTICAL
-            }
-            fillPairedDevices(devices)
-            content.addView(devices)
-            content.addView(HostUi.groupHeader(this, "SIM 网关与 SIM 卡"))
-            content.addView(gatewayStatusCard(compact = false))
-            content.addView(HostUi.tile(this, HostUi.Position.SINGLE, "解除此手机配对",
-                icon = R.drawable.ic_ui_link_off,
-                onClick = { confirmUnpair() }).apply {
-                id = R.id.settings_unpair
-                (getChildAt(1) as? LinearLayout)?.getChildAt(0)?.let { (it as? TextView)?.setTextColor(materialColor(androidx.appcompat.R.attr.colorError)) }
-            })
-        }
-        content.addView(HostUi.groupHeader(this, "通知与权限"))
-        addPermissionSettings(content)
-        if (session != null) {
-            content.addView(HostUi.groupHeader(this, "后台接收"))
-            addBackgroundReceptionSettings(content)
-        }
-        addStandbyAndBackupSettings(content)
-        settingsMessage = null
-    }
-
-    /**
-     * Brings a visible paired Settings page up to date without rebuilding it.
-     * A rebuild replaces the scroll view, which draws a frame at the top
-     * before the old position returns: with node probes and the 30-second
-     * sync landing here, the page kept jumping. Returns false when the page
-     * is not showing or its structure changed, and a full render is needed.
-     */
-    private fun refreshSettingsInPlace(): Boolean {
-        if (navigation.tab != HostTab.SETTINGS || navigation.destination != HostDestination.Home) return false
-        if (session == null || settingsMessage != null) return false
-        val host = adaptiveHost ?: return false
-        val devices = host.findViewById<LinearLayout>(R.id.settings_device_list) ?: return false
-        val nodes = HostNodes.nodes(this)
-        val nodeList = host.findViewById<NodeListView>(R.id.settings_node_list)
-        val pushTile = host.findViewById<View>(R.id.settings_node_push)
-        if (nodes.size >= 2) {
-            if (nodeList == null || !nodeList.submit(serverNodeRows(nodes))) return false
-        } else {
-            if (nodeList != null) return false
-            val instance = session?.sessionInstanceId
-            if ((pushTile == null) != (instance == null)) return false
-            if (pushTile != null && instance != null) replaceInParent(pushTile, singleNodePushTile(instance))
-        }
-        devices.removeAllViews()
-        fillPairedDevices(devices)
-        refreshGatewayStatusCard()
-        refreshBackgroundStatus()
-        return true
-    }
-
     private fun replaceInParent(current: View, replacement: View) {
         val parent = current.parent as? ViewGroup ?: return
         val index = parent.indexOfChild(current)
@@ -1298,123 +2038,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-    }
-
-    private fun addStandbyAndBackupSettings(content: LinearLayout) {
-        content.addView(HostUi.groupHeader(this, "高级"))
-        val sleepy = com.callagent.host.calls.StandbyPowerPolicy.sleepyListening(this)
-        content.addView(HostUi.tile(this, HostUi.Position.FIRST, "省电接听",
-            summary = if (sleepy) "已开启" else "已关闭 · 兼容接听",
-            icon = R.drawable.ic_ui_battery,
-            onClick = {
-                MaterialAlertDialogBuilder(this).setTitle("省电接听")
-                    .setMessage("开启后，空闲监听不再一直持有唤醒锁：手机每分钟由系统闹钟短暂唤醒一次，向节点续期接听资格并检查来电；" +
-                        "来电提示通过 WebSocket 或 FCM 推送到达时会立即唤醒手机。\n\n" +
-                        "若所有节点都支持推送休眠（SoulGem 新版）且最近确实收到过它们的推送，唤醒间隔放宽到 10 分钟，来电完全靠推送唤醒。\n\n" +
-                        "只有 WebSocket 已连接或推送已登记时才生效，否则自动使用兼容接听。若系统推迟闹钟导致资格可能过期，" +
-                        "会自动改回兼容接听 30 分钟。WebSocket 断开且推送也没送达时，个别来电可能比兼容模式更容易漏接。")
-                    .setPositiveButton(if (sleepy) "改用兼容接听" else "开启省电接听") { _, _ ->
-                        com.callagent.host.calls.StandbyPowerPolicy.setSleepyListening(this, !sleepy)
-                        renderCurrentScreen()
-                    }.setNegativeButton("取消", null).show()
-            }).apply { id = R.id.settings_sleepy_listening })
-        content.addView(HostUi.tile(this, HostUi.Position.MIDDLE, "故障退避省电",
-            summary = if (com.callagent.host.calls.StandbyPowerPolicy.releaseDuringFailure(this)) "已开启" else "已关闭",
-            icon = R.drawable.ic_ui_refresh,
-            onClick = {
-                val enabled = com.callagent.host.calls.StandbyPowerPolicy.releaseDuringFailure(this)
-                MaterialAlertDialogBuilder(this).setTitle("故障退避省电")
-                    .setMessage("连续连接失败且无通话时释放空闲信令锁。失败期间按 1、2、4、8 分钟、之后每 15 分钟在深睡中也会重试一次，并请系统重新检测网络；网络重新可用（例如出隧道后信号恢复）时立即重连。服务器本身恢复而网络无变化时，最迟约 15 分钟后重连，其间可能漏接来电。正常在线接听仍保留兼容锁。")
-                    .setPositiveButton(if (enabled) "关闭" else "开启") { _, _ ->
-                        com.callagent.host.calls.StandbyPowerPolicy.setReleaseDuringFailure(this, !enabled)
-                        renderCurrentScreen()
-                    }.setNegativeButton("取消", null).show()
-            }))
-        content.addView(HostUi.tile(this, HostUi.Position.MIDDLE, "待机统计",
-            icon = R.drawable.ic_ui_refresh,
-            onClick = {
-                val report = com.callagent.host.data.StandbyDiagnostics.export(this)
-                MaterialAlertDialogBuilder(this).setTitle("待机统计")
-                    .setMessage(com.callagent.host.data.StandbyDiagnostics.summary(this)).setPositiveButton("关闭", null)
-                    .setNeutralButton("分享统计") { _, _ ->
-                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, report)
-                        }, "导出待机统计"))
-                    }.show()
-            }))
-        if (session != null) {
-            content.addView(HostUi.tile(this, HostUi.Position.MIDDLE, "测试通话",
-                summary = "Homura 打来一通播放音乐的虚拟来电，用来检查接通速度和音质；不占用 SIM 卡",
-                icon = R.drawable.call_ui_phone,
-                onClick = { requestTestCall() }).apply { id = R.id.settings_test_call })
-        }
-        content.addView(HostUi.tile(this, HostUi.Position.LAST, "运行日志",
-            summary = "来电、拨号、推送与呼叫控制的经过；不含号码和短信内容",
-            icon = R.drawable.ic_ui_refresh,
-            onClick = { showRunLog() }).apply { id = R.id.settings_run_log })
-        content.addView(HostUi.groupHeader(this, "备份"))
-        content.addView(HostUi.tile(this, HostUi.Position.FIRST, "全量备份与恢复",
-            icon = R.drawable.ic_ui_archive,
-            trailing = HostUi.chevron(this),
-            onClick = { startActivity(Intent(this, com.callagent.host.backup.HostFullBackupActivity::class.java)) }
-        ).apply { id = R.id.full_backup_entry })
-        content.addView(smsArchiveEntryButton())
-    }
-
-    private fun addBackgroundReceptionSettings(content: LinearLayout) {
-        val pairedSession = session ?: return
-        val incomingToggle = MaterialSwitch(this).apply {
-            id = R.id.settings_incoming_calls
-            contentDescription = "后台来电接收"
-            isSaveEnabled = false
-            isChecked = CallPreferences(this@MainActivity).enabledFor(pairedSession)
-        }
-        incomingToggle.setOnCheckedChangeListener { _, checked ->
-            val accepted = if (checked) {
-                CallRuntime.enableForegroundListening(this@MainActivity)
-            } else {
-                CallRuntime.disableForegroundListening(this@MainActivity, byUser = true)
-                true
-            }
-            if (!accepted && checked) showToast("无法启动后台来电接收。")
-        }
-        content.addView(HostUi.tile(this, HostUi.Position.FIRST, "后台来电接收",
-            summary = "允许本机在后台参与来电。关闭后仍可主动拨号和收发短信。",
-            icon = R.drawable.ic_ui_refresh,
-            trailing = incomingToggle,
-            onClick = { incomingToggle.isChecked = !incomingToggle.isChecked }))
-
-        val syncStatus = runCatching { HostBackgroundRuntime.snapshot(this) }.getOrNull()
-        val syncToggle = MaterialSwitch(this).apply {
-            id = R.id.settings_background_sync
-            contentDescription = "后台短信同步"
-            isSaveEnabled = false
-            isChecked = syncStatus?.enabled == true
-        }
-        syncToggle.setOnCheckedChangeListener { _, checked ->
-            val accepted = runCatching { HostBackgroundRuntime.setEnabled(this@MainActivity, checked) }.getOrDefault(false)
-            if (!accepted) showToast(if (checked) "后台同步无法启动，请检查通知权限。" else "无法停止后台同步。")
-            refreshBackgroundStatus()
-        }
-        content.addView(HostUi.tile(this, HostUi.Position.LAST, "后台短信同步",
-            summary = "开启后，在后台接收新短信提醒并同步消息。",
-            icon = R.drawable.ic_ui_refresh,
-            trailing = syncToggle,
-            onClick = { syncToggle.isChecked = !syncToggle.isChecked }))
-
-        backgroundSwitch = syncToggle
-        backgroundSummary = body("")
-        content.addView(backgroundSummary)
-        backgroundRestartButton = smallButton("重新启动后台同步").apply {
-            setOnClickListener {
-                val accepted = runCatching { HostBackgroundRuntime.setEnabled(this@MainActivity, true) }.getOrDefault(false)
-                if (!accepted) showToast("后台同步无法启动，请检查通知权限。")
-                refreshBackgroundStatus()
-            }
-        }
-        content.addView(backgroundRestartButton)
-        updateBackgroundCard(syncStatus)
     }
 
     private fun probeNodes(force: Boolean) {
@@ -1475,7 +2098,7 @@ class MainActivity : AppCompatActivity() {
         return NodeRowPresenter.rows(nodes, HostNodes.health(this), HostNodes.activeNode(this)?.key, push, probes)
     }
 
-    /** The single-node push tile; [refreshSettingsInPlace] swaps it for a fresh one. */
+    /** The single-node push tile; the page swaps in a fresh one. */
     private fun singleNodePushTile(instance: String): View {
         val push = com.callagent.host.push.PushRegistration.status(this, instance)
         val path = com.callagent.host.push.PushProbe.probe(instance)
@@ -1842,339 +2465,6 @@ class MainActivity : AppCompatActivity() {
         content.addView(pair)
     }
 
-    /** Top app bar: a round back arrow and the page title (the arrow keeps the "返回" id and description). */
-    private fun topBar(titleText: String, extra: View? = null): LinearLayout {
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(64)
-            layoutParams = fullWidthParams()
-        }
-        val back = MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-            id = R.id.screen_back
-            setIconResource(R.drawable.call_ui_back)
-            iconTint = android.content.res.ColorStateList.valueOf(materialColor(com.google.android.material.R.attr.colorOnSurface))
-            iconSize = dp(24)
-            iconPadding = 0
-            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-            contentDescription = "返回"
-            cornerRadius = dp(24)
-            insetTop = 0
-            insetBottom = 0
-            minWidth = 0
-            minimumWidth = 0
-            setOnClickListener { navigate(navigation.goHome()) }
-        }
-        bar.addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
-        extra?.let { bar.addView(it) }
-        bar.addView(MaterialTextView(this).apply {
-            text = titleText
-            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
-            setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurface))
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(12), 0, dp(8), 0)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        return bar
-    }
-
-    /**
-     * Dial pad in the style of Google Phone: the page scrolls only the contact
-     * suggestions, while the number, keypad, SIM choice and call button sit in a
-     * panel pinned to the bottom, so the keys never move as suggestions change.
-     * Returns that panel for [installContent] to pin.
-     */
-    private fun renderDialer(content: LinearLayout): View {
-        // Removed SIMs remain in the cache for history, but are no longer
-        // choices for a new call, even when a replacement uses the same slot.
-        val dialerSims = sims.filter { it.isCurrent }
-        selectedSimId = DialerSimChoice.choose(selectedSimId, CallPreferences(this).lastDialSim, dialerSims)
-        content.addView(topBar("拨号"))
-
-        val contactHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            val allow = smallButton("允许访问联系人")
-            allow.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            allow.setOnClickListener { requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQUEST_CONTACTS) }
-            contactHeader.addView(allow)
-        }
-        content.addView(contactHeader)
-        dialerContactsList = LinearLayout(this).apply {
-            id = R.id.dialer_contact_list
-            orientation = LinearLayout.VERTICAL
-        }
-        content.addView(dialerContactsList)
-
-        // Size the keys to the window so the pinned panel leaves room for suggestions.
-        val screenHeight = resources.configuration.screenHeightDp
-        val keyHeight = ((screenHeight - 400) / 4).coerceIn(44, 60)
-        val compact = keyHeight < 52
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(12))
-            background = GradientDrawable().apply {
-                val r = dp(28).toFloat()
-                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                setColor(materialColor(com.google.android.material.R.attr.colorSurfaceContainer))
-            }
-            isClickable = true
-        }
-
-        // Number row: the number centered, backspace on the right.
-        val numberRow = FrameLayout(this)
-        val destination = TextInputEditText(this).apply {
-            // The smoke fixture recognises an empty field by this hint.
-            hint = "联系人或号码"
-            inputType = InputType.TYPE_CLASS_PHONE
-            gravity = Gravity.CENTER
-            background = null
-            textSize = if (compact) 28f else 34f
-            maxLines = 1
-            showSoftInputOnFocus = false
-            setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurface))
-            setHintTextColor(materialColor(com.google.android.material.R.attr.colorOutline))
-            setPadding(dp(56), dp(4), dp(56), dp(4))
-        }
-        destination.id = R.id.dialer_destination
-        destination.setSingleLine(true)
-        destination.setText(callDestination)
-        callDestinationEdit = destination
-        numberRow.addView(destination, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (compact) 52 else 64), Gravity.CENTER_VERTICAL))
-        val backspace = MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-            id = R.id.dialer_backspace
-            setIconResource(R.drawable.host_action_backspace)
-            iconTint = android.content.res.ColorStateList.valueOf(materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
-            iconSize = dp(26)
-            iconPadding = 0
-            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-            contentDescription = "删除号码"
-            cornerRadius = dp(24)
-            insetTop = 0
-            insetBottom = 0
-            minWidth = 0
-            minimumWidth = 0
-        }
-        backspace.setOnClickListener {
-            val input = destination.text ?: return@setOnClickListener
-            val start = destination.selectionStart.coerceAtLeast(0)
-            val end = destination.selectionEnd.coerceAtLeast(0)
-            if (start != end) input.delete(start, end) else if (start > 0) input.delete(start - 1, start)
-        }
-        backspace.setOnLongClickListener { destination.text?.clear(); true }
-        numberRow.addView(backspace, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER_VERTICAL or Gravity.END))
-        panel.addView(numberRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        destination.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                callDestination = s?.toString().orEmpty()
-                if (contactPicker?.parent === dialerContactsList) contactPicker?.setQuery(callDestination)
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
-        renderDialerContacts()
-
-        val keypad = GridLayout(this).apply {
-            id = R.id.dialer_keypad
-            columnCount = 3
-            rowCount = 4
-            useDefaultMargins = false
-            alignmentMode = GridLayout.ALIGN_BOUNDS
-        }
-        val keys = listOf(
-            "1" to R.id.keypad_1, "2" to R.id.keypad_2, "3" to R.id.keypad_3,
-            "4" to R.id.keypad_4, "5" to R.id.keypad_5, "6" to R.id.keypad_6,
-            "7" to R.id.keypad_7, "8" to R.id.keypad_8, "9" to R.id.keypad_9,
-            "*" to R.id.keypad_star, "0" to R.id.keypad_0, "#" to R.id.keypad_hash,
-        )
-        keys.forEach { (key, id) ->
-            val keyButton = DialPadKeyView(this, key).apply {
-                this.id = id
-                minHeight = dp(keyHeight)
-                minimumHeight = dp(keyHeight)
-                if (compact) textSize = 24f
-                layoutParams = GridLayout.LayoutParams().apply {
-                    width = 0
-                    height = dp(keyHeight)
-                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                    setMargins(dp(5), dp(4), dp(5), dp(4))
-                }
-                setOnClickListener {
-                    val at = destination.selectionStart.coerceAtLeast(0)
-                    destination.text?.insert(at, key)
-                    destination.setSelection((at + key.length).coerceAtMost(destination.length()))
-                }
-            }
-            keypad.addView(keyButton)
-        }
-        panel.addView(keypad, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        // Bottom row: SIM choice on the left, the call button in the middle.
-        val selector = ChipGroup(this).apply {
-            id = R.id.dialer_sim_selector
-            isSaveEnabled = false
-            isSaveFromParentEnabled = false
-            isSingleSelection = true
-            // A tap on the chosen SIM keeps it chosen instead of leaving none.
-            isSelectionRequired = true
-            isSingleLine = true
-            chipSpacingHorizontal = dp(6)
-        }
-        // The chosen SIM is filled with the primary color; the others are
-        // plain tonal chips with no outline, so the outline never reads as
-        // the selection.
-        val chipStates = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        val chipFill = android.content.res.ColorStateList(chipStates, intArrayOf(
-            materialColor(androidx.appcompat.R.attr.colorPrimary),
-            materialColor(com.google.android.material.R.attr.colorSurfaceContainerHighest)))
-        val chipText = android.content.res.ColorStateList(chipStates, intArrayOf(
-            materialColor(com.google.android.material.R.attr.colorOnPrimary),
-            materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant)))
-        dialerSims.sortedBy { it.slotIndex }.forEach { line ->
-            val chip = Chip(this).apply {
-                text = DialerSimChoice.chipLabel(line)
-                isCheckable = true
-                isSingleLine = true
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                maxWidth = dp(160)
-                minHeight = dp(48)
-                isChecked = line.simId == selectedSimId
-                isCheckedIconVisible = false
-                chipBackgroundColor = chipFill
-                setTextColor(chipText)
-                chipStrokeWidth = 0f
-                contentDescription = "SIM ${line.slotIndex + 1}, ${line.label}${line.phoneNumber?.let { ", $it" }.orEmpty()}"
-                isSaveEnabled = false
-                isSaveFromParentEnabled = false
-            }
-            selector.addView(chip)
-            // The group already moved the check; only the call state follows.
-            // Rebuilding the page here made the whole dial pad flicker.
-            chip.setOnClickListener {
-                selectedSimId = line.simId
-                updateDialButtonState()
-            }
-        }
-        val dial = button("拨打").apply {
-            id = R.id.dialer_call_button
-            contentDescription = "拨出"
-            setIconResource(R.drawable.call_ui_phone)
-            iconSize = dp(24)
-            iconPadding = dp(8)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(24, 128, 56))
-            iconTint = android.content.res.ColorStateList.valueOf(Color.WHITE)
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            cornerRadius = dp(28)
-            insetTop = 0
-            insetBottom = 0
-            setOnClickListener {
-                beginDial(dialerSims.firstOrNull { it.simId == selectedSimId }, destination.text?.toString().orEmpty())
-            }
-        }
-        dialerCallButton = dial
-        val bottomRow = DialerBottomRow(this, selector, dial,
-            callWidth = dp(136), callHeight = dp(if (compact) 48 else 56), gap = dp(6)).apply {
-            setPadding(0, dp(8), 0, 0)
-        }
-        panel.addView(bottomRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        dialerReadinessText = body("").apply {
-            id = R.id.dialer_readiness
-            gravity = Gravity.CENTER_HORIZONTAL
-            maxLines = 2
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setPadding(0, dp(6), 0, 0)
-        }
-        panel.addView(dialerReadinessText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        updateDialButtonState()
-        if (session != null && callServerAvailable == null) refreshCallAvailability()
-        return panel
-    }
-
-    private fun contactTile(entry: ContactEntry, position: HostUi.Position, onClick: () -> Unit): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(64)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            background = HostUi.tileBackground(this@MainActivity, position)
-            layoutParams = HostUi.tileParams(this@MainActivity, position)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { onClick() }
-            addView(HostUi.avatar(this@MainActivity, entry.name, entry.normalizedNumber ?: entry.number),
-                LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(16) })
-            val texts = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
-            texts.addView(HostUi.title(this@MainActivity, entry.name))
-            texts.addView(HostUi.subtitle(this@MainActivity, entry.number))
-            addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-
-    /** Every contact A to Z above the pinned keypad, narrowed by the typed digits. */
-    private fun renderDialerContacts() {
-        val list = dialerContactsList ?: return
-        list.removeAllViews()
-        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            list.addView(body("允许访问联系人以查找姓名和号码。", selectable = false).apply { gravity = Gravity.CENTER })
-            return
-        }
-        attachContactPicker(list, callDestination) { _, entry ->
-            callDestination = normalizeDialNumber(entry.normalizedNumber?.takeIf(String::isNotBlank) ?: entry.number)
-            callDestinationEdit?.setText(callDestination)
-            callDestinationEdit?.setSelection(callDestination.length)
-        }
-    }
-
-    private fun renderPhoneContacts(matches: List<ContactEntry>) {
-        val list = phoneContactsList ?: return
-        list.removeAllViews()
-        val visible = matches.take(3)
-        if (visible.isEmpty()) return
-        list.addView(HostUi.groupHeader(this, "联系人"))
-        visible.forEachIndexed { index, entry ->
-            list.addView(contactTile(entry, HostUi.position(index, visible.size)) {
-                callDestination = normalizeDialNumber(entry.normalizedNumber?.takeIf(String::isNotBlank) ?: entry.number)
-                navigate(navigation.openDialer())
-            })
-        }
-    }
-
-    private fun queryPhoneContacts(query: String) {
-        if (query.isBlank() || checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            phoneContactsGeneration++
-            renderPhoneContacts(emptyList())
-            return
-        }
-        val generation = ++phoneContactsGeneration
-        contactsRepository.queryAsync(query) { result ->
-            if (isDestroyed || generation != phoneContactsGeneration || navigation.destination != HostDestination.Home || navigation.tab != HostTab.PHONE) return@queryAsync
-            if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return@queryAsync
-            renderPhoneContacts(result.getOrDefault(emptyList()))
-        }
-    }
-
-    /** Google-style search pill with a leading magnifier. */
-    private fun roundedSearchField(hint: String, id: Int): TextInputEditText = TextInputEditText(this).apply {
-        this.id = id
-        this.hint = hint
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-        maxLines = 1
-        minHeight = dp(56)
-        setPadding(dp(20), dp(12), dp(20), dp(12))
-        background = HostUi.pill(this@MainActivity)
-        setCompoundDrawablesRelativeWithIntrinsicBounds(
-            HostUi.tint(this@MainActivity, R.drawable.ic_ui_search, com.google.android.material.R.attr.colorOnSurfaceVariant), null, null, null
-        )
-        compoundDrawablePadding = dp(16)
-        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
-        setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurface))
-        setHintTextColor(materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
-        setSingleLine(true)
-        layoutParams = fullWidthParams(top = 4, bottom = 12)
-    }
-
     private fun normalizeDialNumber(value: String): String = value.filter { it.isDigit() || it in "+*#" }
 
     private fun callReadiness(line: SimLine? = sims.firstOrNull { it.simId == selectedSimId }): CallReadiness.Result {
@@ -2193,20 +2483,6 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun updateDialButtonState() {
-        val readiness = callReadiness()
-        dialerCallButton?.let { button ->
-            button.isEnabled = readiness.ready
-            // The fixed green tint hides Material's disabled state, so dim it explicitly.
-            button.alpha = if (readiness.ready) 1f else 0.38f
-        }
-        dialerReadinessText?.let { text ->
-            val message = readiness.blocker ?: readiness.hint
-            text.text = message.orEmpty()
-            text.visibility = if (message == null) View.GONE else View.VISIBLE
-        }
-    }
-
     private fun beginDial(line: SimLine?, numberValue: String) {
         val number = normalizeDialNumber(numberValue)
         val readiness = callReadiness(line)
@@ -2215,7 +2491,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (!validDialAddress(number)) {
-            callDestinationEdit?.error = "请输入有效号码"
+            dialPad.destination.error = "请输入有效号码"
             return
         }
         val start = {
@@ -2252,177 +2528,6 @@ class MainActivity : AppCompatActivity() {
         }
         selectedSimId = line.simId
         navigate(navigation.openConversation(line.simId, "", isNew = true))
-    }
-
-    private fun renderConversation(content: LinearLayout, route: HostDestination.Conversation): View {
-        if (route.simId != null && selectedSimId != route.simId) selectedSimId = route.simId
-        // route.peer is a thread key or a typed recipient; both compare by key.
-        val countryIso = smsCountryLookup()(route.simId)
-        val routeKey = if (route.peer.isBlank()) "" else SmsThreadIndex.key(route.peer, countryIso)
-        val headerText = if (routeKey.isBlank()) "新短信" else SmsPeerKey.display(routeKey, countryIso)
-        val bar = topBar(headerText, extra = if (routeKey.isBlank()) null else
-            HostUi.avatar(this, contactName(headerText), routeKey, 40).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(4) }
-            })
-        // The title keeps its smoke/test anchor.
-        (0 until bar.childCount).map(bar::getChildAt).filterIsInstance<MaterialTextView>().lastOrNull()?.apply {
-            id = R.id.sms_thread_header
-            contactName(headerText)?.let { name -> contentDescription = "$name $headerText" }
-        }
-        content.addView(bar)
-
-        val recipient = if (route.isNew) {
-            // A name finds the contact, a number is used as typed, as in the dialer.
-            val recipientField = inputField("收件人姓名或号码",
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PERSON_NAME)
-            (recipientField.editText as TextInputEditText).apply {
-                id = R.id.sms_recipient
-                setSingleLine(true)
-            }.also { content.addView(recipientField) }
-        } else null
-        val recipientContacts = if (route.isNew) LinearLayout(this).apply {
-            id = R.id.sms_recipient_contacts
-            orientation = LinearLayout.VERTICAL
-        }.also { content.addView(it) } else null
-        val line = sims.firstOrNull { it.simId == selectedSimId }
-        val savedDraft = line?.let { database.loadDraft(it.simId) }
-        val transferred = composerTransfer
-        val draftMatches = savedDraft != null && (savedDraft.recipient == route.peer ||
-            (routeKey.isNotBlank() && SmsThreadIndex.key(savedDraft.recipient, countryIso) == routeKey))
-        val savedBody = transferred?.second ?: if (route.isNew || draftMatches) savedDraft?.text.orEmpty() else ""
-        bindingDraft = true
-        recipient?.setText(transferred?.first ?: savedDraft?.recipient.orEmpty())
-
-        smsConversationList = LinearLayout(this).apply {
-            id = R.id.sms_conversation_list
-            orientation = LinearLayout.VERTICAL
-        }
-        val records = if (route.simId == null) database.loadMessages(null) else database.loadMessages(route.simId)
-        val peerKeys = HashMap<String, String>()
-        val threadRecords = if (routeKey.isBlank()) emptyList() else records
-            .filter { peerKeys.getOrPut(it.peerAddress()) { SmsThreadIndex.key(it.peerAddress(), countryIso) } == routeKey }
-            .sortedBy { timestampMillis(it.createdAt) }
-        if (threadRecords.isEmpty()) {
-            smsConversationList?.addView(emptyState(if (route.simId == null && !route.isNew) "此对话的 SIM 卡未知。选择线路后才能发送。" else "开始对话"))
-        } else {
-            val visibleRecords = threadRecords.takeLast(smsConversationVisibleCount)
-            if (threadRecords.size > visibleRecords.size) {
-                val earlier = smallButton("较早短信")
-                earlier.setOnClickListener { smsConversationVisibleCount += 100; renderCurrentScreen(preserveInput = true) }
-                smsConversationList?.addView(earlier)
-            }
-            var previousDay: String? = null
-            visibleRecords.forEach { message ->
-                val day = conversationDay(message.createdAt)
-                if (day != previousDay) {
-                    smsConversationList?.addView(MaterialTextView(this).apply {
-                        text = day
-                        gravity = Gravity.CENTER
-                        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
-                        setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
-                        setPadding(0, dp(16), 0, dp(8))
-                    }, fullWidthParams())
-                    previousDay = day
-                }
-                smsConversationList?.addView(conversationMessage(message))
-            }
-        }
-        content.addView(smsConversationList)
-        if (recipient != null && recipientContacts != null) bindRecipientContacts(recipient, recipientContacts)
-
-        val composer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(12))
-            setBackgroundColor(materialColor(com.google.android.material.R.attr.colorSurface))
-        }
-        // Google Messages: SIM switch, a pill-shaped text box and a round send button in one row.
-        val simButton = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonTonalStyle).apply {
-            id = R.id.sms_thread_sim_selector
-            text = line?.let { "SIM ${it.slotIndex + 1}" } ?: "SIM"
-            contentDescription = line?.let { "发送线路 SIM ${it.slotIndex + 1} · ${it.label}，点按切换" } ?: "选择 SIM 卡"
-            isAllCaps = false
-            setIconResource(R.drawable.ic_ui_sim)
-            iconSize = dp(18)
-            iconPadding = dp(4)
-            cornerRadius = dp(24)
-            minWidth = 0
-            minimumWidth = 0
-            insetTop = 0
-            insetBottom = 0
-            setPadding(dp(12), 0, dp(12), 0)
-            setOnClickListener { chooseConversationSim(route) }
-        }
-        simButton.isEnabled = sims.isNotEmpty()
-        val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
-        inputRow.addView(simButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(52)).apply { marginEnd = dp(8) })
-        val bodyInput = TextInputEditText(this).apply {
-            hint = "短信"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            background = HostUi.pill(this@MainActivity)
-            minHeight = dp(52)
-            setPadding(dp(20), dp(12), dp(20), dp(12))
-            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
-            setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurface))
-            setHintTextColor(materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
-        }
-        bodyInput.id = R.id.sms_body
-        bodyInput.minLines = 1
-        bodyInput.maxLines = 4
-        bodyInput.gravity = Gravity.TOP or Gravity.START
-        bodyInput.setText(savedBody)
-        composerTransfer = null
-        composeRecipient = recipient
-        composeBody = bodyInput
-        draftSimId = selectedSimId
-        bindingDraft = false
-        val watcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                updateSendButtonState()
-                saveVisibleDraft()
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        }
-        recipient?.addTextChangedListener(watcher)
-        bodyInput.addTextChangedListener(watcher)
-        inputRow.addView(bodyInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val send = MaterialButton(this).apply {
-            id = R.id.sms_thread_send
-            contentDescription = "发送"
-            setIconResource(R.drawable.ic_ui_send)
-            iconSize = dp(22)
-            iconPadding = 0
-            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-            cornerRadius = dp(26)
-            insetTop = 0
-            insetBottom = 0
-            minWidth = 0
-            minimumWidth = 0
-            minHeight = 0
-            minimumHeight = 0
-            setOnClickListener {
-                val selected = sims.firstOrNull { it.simId == selectedSimId }
-                if (selected == null) {
-                    showToast("请选择 SIM 卡。")
-                    return@setOnClickListener
-                }
-                if (recipient != null) {
-                    val typed = recipient.text?.toString().orEmpty()
-                    val number = resolveRecipient(typed)
-                    if (number == null) {
-                        showToast("请从联系人中选择收件人，或输入号码。")
-                        return@setOnClickListener
-                    }
-                    if (number != typed) recipient.setText(number)
-                }
-                confirmSend(selected, recipient?.text?.toString() ?: route.peer, bodyInput.text?.toString().orEmpty())
-            }
-        }
-        smsThreadSendButton = send
-        inputRow.addView(send, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(8) })
-        composer.addView(inputRow)
-        updateSendButtonState()
-        return composer
     }
 
     /**
@@ -2480,7 +2585,7 @@ class MainActivity : AppCompatActivity() {
     private fun conversationDay(value: String): String = runCatching {
         val millis = timestampMillis(value)
         if (android.text.format.DateUtils.isToday(millis)) "今天"
-        else java.text.SimpleDateFormat("M月d日 EEEE", java.util.Locale.getDefault()).format(java.util.Date(millis))
+        else java.text.SimpleDateFormat("M月d日 EEEE", java.util.Locale.CHINA).format(java.util.Date(millis))
     }.getOrDefault(value.take(10))
 
     /** A chat bubble: incoming on the left in a neutral tone, sent on the right in the primary color. */
@@ -2518,9 +2623,10 @@ class MainActivity : AppCompatActivity() {
         column.addView(MaterialTextView(this).apply {
             text = state
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
-            setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+            val lost = !inbound && (message.status == SmsStatus.FAILED || message.status == SmsStatus.EXPIRED)
+            setTextColor(materialColor(if (lost) androidx.appcompat.R.attr.colorError else com.google.android.material.R.attr.colorOnSurfaceVariant))
             setPadding(dp(8), dp(2), dp(8), dp(4))
-        })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         if (message.taskKey != null && (message.status == SmsStatus.UNKNOWN || message.status == SmsStatus.SUBMITTING)) {
             val action = if (retryAction(message.taskKey, message.serverId) == RetryAction.RETRY_SAME_KEY) "重试发送" else "查询状态"
             val retry = smallButton(action).apply {
@@ -2605,177 +2711,10 @@ class MainActivity : AppCompatActivity() {
                     return@post
                 }
                 ensurePairedRuntimeStarted()
-                updateDialButtonState()
+                updateDialPad()
                 renderCurrentScreen()
             }
         }
-    }
-
-    private fun renderCallPanel() {
-        val panel = callPanel ?: return
-        panel.removeAllViews()
-        val call = CallRuntime.currentSession
-        if (call != null && isLiveCallPhase(call.phase)) {
-            panel.addView(messageCard(
-                "${call.remoteNumber?.takeIf { it.isNotBlank() } ?: "远程号码"} · ${call.simId}\n${callPhaseLabel(call.phase)}${CallRuntime.currentStatus.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()}"
-            ))
-            when (call.phase) {
-                CallPhase.INCOMING_RINGING -> {
-                    val answer = button("接听")
-                    answer.setOnClickListener {
-                        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            CallRuntime.answerFromVisibleUser(this, call.callId)
-                        } else {
-                            pendingDialAfterMicGrant = { CallRuntime.answerFromVisibleUser(this, call.callId) }
-                            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_CALL_MICROPHONE)
-                        }
-                    }
-                    panel.addView(answer)
-                    val reject = smallButton("拒接")
-                    reject.setOnClickListener { CallRuntime.rejectFromUi(this, call.callId) }
-                    panel.addView(reject)
-                }
-                CallPhase.ACTIVE -> {
-                    val mute = smallButton(if (call.muted) "取消静音" else "静音")
-                    mute.setOnClickListener { CallRuntime.setMuted(this, call.callId, !call.muted) }
-                    panel.addView(mute)
-                    val speakerOn = CallRuntime.selectedAudioEndpoint(call.callId)?.let { it == CallAudioEndpoint.SPEAKER } ?: call.speaker
-                    val route = smallButton(if (speakerOn) "切换到听筒" else "切换到扬声器")
-                    route.setOnClickListener {
-                        CallRuntime.toggleSpeaker(this, call.callId, !speakerOn)
-                        renderCallPanel()
-                    }
-                    panel.addView(route)
-                    val controls = smallButton("打开通话界面 / DTMF")
-                    controls.setOnClickListener { startCallUi(call.callId) }
-                    panel.addView(controls)
-                    val hangup = button("挂断")
-                    hangup.setOnClickListener { CallRuntime.hangupFromUi(this, call.callId) }
-                    panel.addView(hangup)
-                }
-                CallPhase.REGISTERING, CallPhase.DIALING, CallPhase.OUTBOUND_RINGING, CallPhase.ANSWERING -> {
-                    val controls = smallButton("打开通话界面")
-                    controls.setOnClickListener { startCallUi(call.callId) }
-                    panel.addView(controls)
-                    val cancel = button("取消")
-                    cancel.setOnClickListener { CallRuntime.hangupFromUi(this, call.callId) }
-                    panel.addView(cancel)
-                }
-                else -> Unit
-            }
-            return
-        }
-        if (call != null && call.phase in setOf(CallPhase.ENDED, CallPhase.FAILED)) {
-            panel.addView(messageCard(
-                "${if (call.phase == CallPhase.FAILED) "通话失败" else "通话已结束"}${(call.failure ?: call.endNotice)?.let { "：$it" }.orEmpty()}"
-            ))
-            val dismiss = smallButton("关闭通话记录")
-            dismiss.setOnClickListener { CallRuntime.clearTerminal(call.callId); renderCallPanel() }
-            panel.addView(dismiss)
-        }
-
-        val line = sims.firstOrNull { it.simId == selectedSimId }
-        val currentGateway = gateway
-        val gatewayReady = currentGateway?.online == true
-        val lineReady = line != null && line.canSend && currentGateway != null && line.mappingRevision == currentGateway.mappingRevision
-        val nativeReady = localCallEngineAvailable()
-        val microphoneReady = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val notificationReady = CallNotificationManager.notificationsEnabled(this)
-        val serverReady = callServerAvailable == true
-        val canDial = serverReady && nativeReady && gatewayReady && lineReady && microphoneReady
-
-        val serverText = when {
-            callAvailabilityLoading -> "正在检查服务器呼叫服务…"
-            callServerAvailable == true -> "服务器呼叫控制可用。"
-            callServerAvailable == false -> callServerReason ?: "服务器呼叫服务不可用。"
-            else -> "服务器呼叫状态尚未检查。"
-        }
-        panel.addView(body(serverText))
-        panel.addView(body(when {
-            !nativeReady -> "此安装中没有可用的 WebRTC 原生引擎。"
-            !gatewayReady -> "远程网关未在线。"
-            line == null -> "请选择上方一张远程 SIM 卡。"
-            !lineReady -> "所选 SIM 映射未确认或已变化，请刷新并重选。"
-            !microphoneReady -> "拨出或接听前需要允许麦克风权限。"
-            else -> "拨号线路：${line.label}${line.phoneNumber?.let { " · $it" }.orEmpty()} · 映射版本 ${line.mappingRevision}"
-        }))
-        if (!microphoneReady) {
-            val microphone = smallButton("允许麦克风")
-            microphone.setOnClickListener { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_CALL_MICROPHONE) }
-            panel.addView(microphone)
-        }
-        if (!notificationReady) {
-            panel.addView(body("系统通知未允许；锁屏来电通知和通话状态可能无法显示。"))
-            val notifications = smallButton(if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) "允许通话通知" else "通知设置")
-            notifications.setOnClickListener {
-                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_CALL_NOTIFICATIONS)
-                } else HostBackgroundRuntime.openNotificationSettings(this)
-            }
-            panel.addView(notifications)
-        }
-        if (Build.VERSION.SDK_INT >= 34 && !CallNotificationManager.fullScreenAllowed(this)) {
-            panel.addView(body("全屏来电权限未允许；来电仍可从高优先级通知打开。"))
-            val fullScreen = smallButton("全屏来电权限设置")
-            fullScreen.setOnClickListener {
-                runCatching {
-                    startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
-                }.onFailure { HostBackgroundRuntime.openNotificationSettings(this) }
-            }
-            panel.addView(fullScreen)
-        }
-
-        val destinationField = inputField("远程 SIM 拨出号码", InputType.TYPE_CLASS_PHONE)
-        val destinationEdit = destinationField.editText as TextInputEditText
-        destinationEdit.id = R.id.call_destination
-        destinationEdit.setSingleLine(true)
-        destinationEdit.setText(callDestination)
-        callDestinationEdit = destinationEdit
-        destinationEdit.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                callDestination = s?.toString().orEmpty()
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
-        panel.addView(destinationField)
-        val dial = button("拨出此远程 SIM")
-        dial.isEnabled = canDial
-        dial.setOnClickListener {
-            val recipient = callDestination.trim()
-            if (!validDialAddress(recipient)) {
-                destinationEdit.error = "请输入有效号码"
-                return@setOnClickListener
-            }
-            confirmRemoteDial(line!!, currentGateway!!, recipient)
-        }
-        panel.addView(dial)
-
-        val listen = smallButton(if (CallRuntime.isListeningRequested) "关闭后台来电接收" else "启用后台来电接收")
-        listen.isEnabled = serverReady && nativeReady
-        listen.setOnClickListener {
-            if (CallRuntime.isListeningRequested) {
-                CallRuntime.disableForegroundListening(this, byUser = true)
-                renderCallPanel()
-            } else if (!CallRuntime.enableForegroundListening(this)) {
-                showToast("无法启动前台来电接收。")
-            }
-        }
-        panel.addView(listen)
-        panel.addView(body("开启后使用系统可见的专用信令前台服务保持呼叫控制和 HTTPS 来电检查；不启用麦克风。来电匹配服务器状态后才交给 Telecom，用户接听后才请求麦克风和通话前台服务。网络中断、强行停止或系统资源限制仍可能延迟来电。"))
-        // Nodes with reception v2 keep the choice themselves and wake the phone by push.
-        ReceptionV2.describe(ReceptionV2.status(this))?.let { line ->
-            panel.addView(body("$line 支持新接收方式的节点在待机时通过推送唤醒本机，不需要常驻信令服务；关闭后仍可主动拨号、收发短信。"))
-        }
-
-        val refresh = smallButton(if (callAvailabilityLoading) "正在检查…" else "刷新通话可用状态")
-        refresh.isEnabled = !callAvailabilityLoading
-        refresh.setOnClickListener { refreshCallAvailability(force = true) }
-        panel.addView(refresh)
-    }
-
-    private fun confirmRemoteDial(line: SimLine, currentGateway: GatewaySnapshot, recipient: String) {
-        beginDial(line, recipient)
     }
 
     private fun validDialAddress(value: String): Boolean =
@@ -2784,21 +2723,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun localCallEngineAvailable(): Boolean = runCatching { CallEngineFactory.isAvailable(this) }.getOrDefault(false)
 
-    private fun callPhaseLabel(phase: CallPhase): String = when (phase) {
-        CallPhase.AUTHORIZING_OUTBOUND -> "正在申请呼叫授权"
-        CallPhase.REGISTERING -> "正在连接呼叫控制"
-        CallPhase.DIALING -> "正在呼叫"
-        CallPhase.OUTBOUND_RINGING -> "等待远端接听"
-        CallPhase.INCOMING_MATCHING -> "验证来电"
-        CallPhase.INCOMING_RINGING -> "来电"
-        CallPhase.ANSWERING -> "正在接听"
-        CallPhase.ACTIVE -> "通话中"
-        CallPhase.DISCONNECTING -> "正在挂断"
-        CallPhase.ENDED -> "通话结束"
-        CallPhase.FAILED -> "通话失败"
-        CallPhase.IDLE -> "空闲"
-    }
-
     private fun isLiveCallPhase(phase: CallPhase): Boolean = phase !in setOf(CallPhase.IDLE, CallPhase.ENDED, CallPhase.FAILED)
 
 
@@ -2806,34 +2730,6 @@ class MainActivity : AppCompatActivity() {
         val current = runCatching { HostBackgroundRuntime.snapshot(this) }.getOrNull()
         backgroundStatus = current
         updateBackgroundCard(current)
-    }
-
-    private fun updateBackgroundCard(status: BackgroundStatus?) {
-        if (status == null) {
-            backgroundSummary?.text = "后台服务状态暂不可用。"
-            return
-        }
-        backgroundSwitch?.let { toggle ->
-            if (toggle.isChecked != status.enabled) {
-                toggle.setOnCheckedChangeListener(null)
-                toggle.isChecked = status.enabled
-                toggle.setOnCheckedChangeListener { _, checked ->
-                    val accepted = runCatching { HostBackgroundRuntime.setEnabled(this, checked) }.getOrDefault(false)
-                    if (!accepted) showToast(if (checked) "后台服务无法启动，请检查通知权限。" else "无法停止后台接收。")
-                    refreshBackgroundStatus()
-                }
-            }
-        }
-        val runningText = if (status.running) "正在运行" else "未运行"
-        val enabledText = if (status.enabled) "已启用" else "未启用（默认关闭）"
-        val notificationText = if (status.notificationsEnabled) "通知已允许" else "通知未允许"
-        val batteryText = if (status.batteryExempt) "电池优化已豁免" else "受电池优化管理"
-        backgroundRestartButton?.visibility = if (status.enabled && !status.running) View.VISIBLE else View.GONE
-        val lastSync = if (status.lastSyncAt > 0L) {
-            java.text.DateFormat.getDateTimeInstance().format(java.util.Date(status.lastSyncAt))
-        } else "尚未同步"
-        val issueText = status.issue?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
-        backgroundSummary?.text = "$enabledText · $runningText\n${localizedConnectionLabel(status.connectionLabel)}\n$notificationText · $batteryText\n上次同步：$lastSync$issueText\n开启后，系统会尽力在后台同步任务；通知和电池设置会影响持续运行。"
     }
 
     private fun localizedConnectionLabel(label: String): String = when {
@@ -2877,84 +2773,6 @@ class MainActivity : AppCompatActivity() {
         if (selectedSimId != null && sims.none { it.simId == selectedSimId }) selectedSimId = null
         lastRenderedBackgroundSyncAt = backgroundStatus?.lastSyncAt ?: lastRenderedBackgroundSyncAt
         showDashboard()
-    }
-
-    private fun renderMessages() {
-        val list = smsList ?: return
-        list.removeAllViews()
-        val filter = searchQuery.trim().lowercase()
-        val simId = selectedSimId
-        if (simId != null) {
-            val records = database.loadMessages(simId).filter { matchesSearch(it, filter) }
-            if (records.isEmpty()) list.addView(body("此线路暂时没有已保存的短信。")) else {
-                val countryIso = smsCountryLookup()(simId)
-                records.groupBy { SmsThreadIndex.key(it.peerAddress(), countryIso) }.forEach { (key, messages) ->
-                    list.addView(sectionTitle("对话 · ${SmsPeerKey.display(key, countryIso)}"))
-                    messages.forEach { message -> list.addView(messageCardView(message, canReply = message.simId != null)) }
-                }
-            }
-        } else {
-            list.addView(body("选择一张 SIM 卡以查看对话。"))
-        }
-        val unknown = database.loadMessages(null).filter { matchesSearch(it, filter) }
-        if (unknown.isNotEmpty()) {
-            list.addView(sectionTitle("无法识别 SIM 卡的短信"))
-            list.addView(body("无法识别线路的短信会单独保留，且不能在原 SIM 卡上回复。"))
-            unknown.forEach { list.addView(messageCardView(it, canReply = false)) }
-        }
-    }
-
-    private fun messageCardView(message: SmsRecord, canReply: Boolean): View {
-        val card = MaterialCardView(this).apply {
-            radius = dp(20).toFloat()
-            cardElevation = dp(1).toFloat()
-            strokeWidth = dp(1)
-            strokeColor = materialColor(com.google.android.material.R.attr.colorOutlineVariant)
-            setCardBackgroundColor(materialColor(com.google.android.material.R.attr.colorSurfaceVariant))
-            layoutParams = fullWidthParams(top = 4, bottom = 4)
-        }
-        val cardContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-        }
-        card.addView(cardContent)
-        val countryIso = smsCountryLookup()(message.simId)
-        val address = message.peerAddress().takeIf { it.isNotBlank() }
-            ?.let { SmsPeerKey.display(SmsPeerKey.key(it, countryIso), countryIso) } ?: "Unknown sender"
-        cardContent.addView(label(if (message.direction == "inbound") "来自 $address" else "发往 $address"))
-        cardContent.addView(body(message.text))
-        cardContent.addView(body("${SmsStatus.display(message.status)} · ${message.createdAt}"))
-        if (message.partCount != null && message.partCount > 1) {
-            cardContent.addView(body("${message.parts.count { it.state == "submitted" || it.state == "delivered" }} / ${message.partCount} 段已提交"))
-        }
-        message.parts.filter { !it.error.isNullOrBlank() }.forEach { part ->
-            cardContent.addView(body("第 ${part.index + 1} 段：${part.error}"))
-        }
-        if (message.direction == "inbound" && canReply && !message.from.isNullOrBlank()) {
-            val reply = smallButton("在原 SIM 卡上回复")
-            reply.setOnClickListener {
-                val originalLine = sims.firstOrNull { it.simId == message.simId }
-                if (originalLine == null) {
-                    statusMessage = "原 SIM 卡映射不可用。请刷新并选择已确认的线路。"
-                    showDashboard()
-                } else {
-                    selectedSimId = originalLine.simId
-                    showDashboard()
-                    composeRecipient?.setText(message.from)
-                    composeRecipient?.setSelection(message.from.length)
-                }
-            }
-            cardContent.addView(reply)
-        } else if (message.direction == "inbound" && message.simId == null) {
-            cardContent.addView(body("SIM 卡未知，无法在原线路上回复。"))
-        }
-        if (message.taskKey != null && (message.status == SmsStatus.UNKNOWN || message.status == SmsStatus.SUBMITTING)) {
-            val action = if (retryAction(message.taskKey, message.serverId) == RetryAction.RETRY_SAME_KEY) "使用相同任务编号重试" else "查询服务器状态"
-            val button = smallButton(action)
-            button.setOnClickListener { retryOrCheck(message) }
-            cardContent.addView(button)
-        }
-        return card
     }
 
     private fun confirmSend(line: SimLine, recipientValue: String, textValue: String) {
@@ -3398,7 +3216,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     if (statusMessage == REFRESHING_STATUS || statusMessage.startsWith(OFFLINE_STATUS_PREFIX)) statusMessage = ""
                     gateway = database.loadGateway() ?: gateway
-                    if (!refreshSettingsInPlace()) showDashboard()
+                    showDashboard()
                 }
             } catch (failure: Exception) {
                 mainHandler.post {
@@ -3413,7 +3231,7 @@ class MainActivity : AppCompatActivity() {
                         serverLink = ServerLink.Connected
                         statusMessage = failure.message.orEmpty()
                         refreshGatewayStatusCard()
-                        updateDialButtonState()
+                        updateDialPad()
                     } else if (fetchedGateway != null && database === expectedDatabase &&
                         sessionStore.read()?.sameSessionInstance(expectedSession) == true
                     ) {
@@ -3423,14 +3241,14 @@ class MainActivity : AppCompatActivity() {
                         sims = fetchedGateway?.second.orEmpty()
                         statusMessage = "部分数据同步失败，稍后会自动重试。${apiFailureText(failure)}"
                         refreshGatewayStatusCard()
-                        updateDialButtonState()
+                        updateDialPad()
                     } else {
                         serverLink = ServerLink.Unreachable(serverUnreachableReason(failure))
                         statusMessage = "$OFFLINE_STATUS_PREFIX，当前显示缓存的 SIM 网关、SIM 和短信。${apiFailureText(failure)}"
                         // Cached data did not change; rebuilding the whole screen every
                         // failed 30 s sync would flicker and drop taps. Only re-age the status card.
                         refreshGatewayStatusCard()
-                        updateDialButtonState()
+                        updateDialPad()
                     }
                 }
             }
@@ -3715,10 +3533,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun matchesSearch(message: SmsRecord, query: String): Boolean = query.isBlank() ||
-        message.text.lowercase().contains(query) || message.peerAddress().lowercase().contains(query) ||
-        SmsPeerKey.digitsMatch(message.peerAddress(), query)
-
     private fun pairingFailureText(failure: Exception): String = when (failure) {
         is ApiFailure -> "配对失败（${failure.code.ifBlank { "HTTP ${failure.httpStatus}" }}）。请检查服务器地址和一次性配对码。"
         is IOException -> failure.message?.takeIf { it.startsWith("Server URL") || it.startsWith("Enter") || it.startsWith("Pairing code") }
@@ -3746,7 +3560,7 @@ class MainActivity : AppCompatActivity() {
                 composerTransfer = null
                 statusMessage = "已配对，正在载入 Homura 状态…"
                 showDashboard()
-                adaptiveHost?.post { if (hasWindowFocus()) ensurePairedRuntimeStarted() }
+                scaffold.post { if (hasWindowFocus()) ensurePairedRuntimeStarted() }
                 if (sessionStore.read()?.sameSessionInstance(paired) == true) {
                     syncFromServer(showProgress = true)
                 }
@@ -3799,589 +3613,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun shortId(value: String): String = value.take(8)
-
-    private fun announceStatus(message: String) {
-        if (!resumed) return
-        val host = adaptiveHost ?: return
-        mainHandler.post {
-            if (!resumed || statusMessage != message) return@post
-            val snackbar = Snackbar.make(host, message, Snackbar.LENGTH_LONG)
-            findViewById<View>(R.id.main_bottom_navigation)?.takeIf { it.isShown }?.let { snackbar.anchorView = it }
-            snackbar.show()
-        }
-    }
-
-    private fun verticalRoot(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(12), dp(16), dp(24))
-    }
-
-    private fun installContent(
-        content: LinearLayout,
-        panels: LinearLayout? = null,
-        primary: LinearLayout? = null,
-        secondary: LinearLayout? = null,
-        spacer: View? = null,
-        fixedBottomView: View? = null,
-    ) {
-        if (panels == null && replaceContentInPlace(content, fixedBottomView)) return
-        val previousScrollY = mainScroll?.scrollY ?: savedScrollY
-        val previousTopY = horizontalTopScroll?.scrollY ?: savedTopScrollY
-        val previousBottomY = horizontalBottomScroll?.scrollY ?: savedBottomScrollY
-        val host = FrameLayout(this).apply {
-            id = R.id.adaptive_content_host
-            setBackgroundColor(materialColor(com.google.android.material.R.attr.colorSurface))
-            clipChildren = false
-            clipToPadding = false
-            // Each render builds a new host. Start it at the last known insets, so
-            // a tab switch does not draw one frame unpadded and then jump; before
-            // the window has reported any, keep it hidden for that one frame.
-            if (windowInsetsKnown) {
-                setPadding(safeWindowInsets.left, safeWindowInsets.top, safeWindowInsets.right, safeWindowInsets.bottom)
-            } else {
-                visibility = View.INVISIBLE
-                // Insets arrive in the first traversal; never stay hidden if they do not.
-                post { visibility = View.VISIBLE }
-            }
-        }
-        val scroll = ScrollView(this).apply {
-            id = R.id.main_content_scroll
-            isFillViewport = true
-            clipToPadding = false
-            contentDescription = "Madoka 主机页面"
-        }
-        val centered = FrameLayout(this)
-        centered.addView(
-            content,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-        )
-        scroll.addView(centered, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        scroll.setOnScrollChangeListener { _, _, scrollY, _, _ -> savedScrollY = scrollY }
-        host.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        fixedBottomView?.let { fixed ->
-            host.addView(fixed, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-            keepClearOf(scroll, fixed)
-        }
-        ViewCompat.setOnApplyWindowInsetsListener(host) { view, windowInsets ->
-            val bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
-            val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-            imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
-            safeWindowInsets = Insets.of(
-                maxOf(bars.left, cutout.left, ime.left),
-                maxOf(bars.top, cutout.top, ime.top),
-                maxOf(bars.right, cutout.right, ime.right),
-                maxOf(bars.bottom, cutout.bottom, ime.bottom),
-            )
-            if (view.paddingLeft != safeWindowInsets.left || view.paddingTop != safeWindowInsets.top ||
-                view.paddingRight != safeWindowInsets.right || view.paddingBottom != safeWindowInsets.bottom
-            ) {
-                view.setPadding(safeWindowInsets.left, safeWindowInsets.top, safeWindowInsets.right, safeWindowInsets.bottom)
-            }
-            windowInsetsKnown = true
-            view.visibility = View.VISIBLE
-            view.post { updateAdaptiveLayout() }
-            windowInsets
-        }
-
-        adaptiveHost = host
-        mainScroll = scroll
-        currentContent = content
-        fixedBottomChrome = fixedBottomView
-        // The SMS composer and the dial pad panel are centered and width-capped like page content.
-        fixedBottomChromeIsComposer = navigation.destination is HostDestination.Conversation ||
-            navigation.destination == HostDestination.Dialer
-        currentPanels = panels
-        primaryPanel = primary
-        secondaryPanel = secondary
-        panelSpacer = spacer
-        headerViews = if (panels == null) emptyList() else (0 until content.childCount)
-            .map { content.getChildAt(it) }
-            .filter { it !== panels }
-        horizontalTopScroll = null
-        horizontalBottomScroll = null
-        horizontalTopContent = null
-        horizontalBottomContent = null
-        savedScrollY = previousScrollY
-        savedTopScrollY = previousTopY
-        savedBottomScrollY = previousBottomY
-
-        setContentView(host)
-        installedNavigation = navigation
-        ViewCompat.requestApplyInsets(host)
-        host.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
-                updateAdaptiveLayout()
-            }
-        }
-        host.post {
-            updateAdaptiveLayout()
-            host.post {
-                mainScroll?.scrollTo(0, savedScrollY)
-                horizontalTopScroll?.scrollTo(0, savedTopScrollY)
-                horizontalBottomScroll?.scrollTo(0, savedBottomScrollY)
-                restoreInputFocusIfNeeded()
-            }
-        }
-    }
-
-    /** Pads [scroll] so its end can scroll above the pinned [fixed] bar. */
-    private fun keepClearOf(scroll: ScrollView, fixed: View) {
-        val updateClearance = {
-            val bottom = fixed.height + dp(12)
-            if (scroll.paddingBottom != bottom) scroll.setPadding(scroll.paddingLeft, scroll.paddingTop, scroll.paddingRight, bottom)
-        }
-        fixed.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateClearance() }
-        fixed.post { updateClearance() }
-    }
-
-    /**
-     * Re-rendering the screen already shown swaps the page's content inside
-     * the existing scroll view instead of building a new window tree. A new
-     * tree draws its first frame scrolled to the top at full width and only
-     * then gets its position and width back, so every refresh (sync, node
-     * probes, call state) made the page jump. Here the scroll position, the
-     * width cap and the pinned bar's place carry over to the same frame.
-     * Returns false when there is no such page to reuse.
-     */
-    private fun replaceContentInPlace(content: LinearLayout, fixedBottomView: View?): Boolean {
-        val host = adaptiveHost ?: return false
-        val scroll = mainScroll ?: return false
-        val old = currentContent ?: return false
-        val centered = old.parent as? FrameLayout ?: return false
-        if (installedNavigation != navigation || currentPanels != null || horizontalTopScroll != null) return false
-        if (!host.isAttachedToWindow || host.width <= 0 || scroll.parent !== host || centered.parent !== scroll) return false
-        val contentParams = FrameLayout.LayoutParams(old.layoutParams as FrameLayout.LayoutParams)
-        centered.removeView(old)
-        centered.addView(content, contentParams)
-        val oldFixed = fixedBottomChrome
-        if (oldFixed !== fixedBottomView) {
-            val fixedParams = (oldFixed?.layoutParams as? FrameLayout.LayoutParams)?.let { FrameLayout.LayoutParams(it) }
-                ?: FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
-            if (oldFixed?.parent === host) host.removeView(oldFixed)
-            if (fixedBottomView != null) {
-                (fixedBottomView.parent as? ViewGroup)?.removeView(fixedBottomView)
-                host.addView(fixedBottomView, fixedParams)
-                keepClearOf(scroll, fixedBottomView)
-            } else if (scroll.paddingBottom != 0) {
-                scroll.setPadding(scroll.paddingLeft, scroll.paddingTop, scroll.paddingRight, 0)
-            }
-        }
-        currentContent = content
-        fixedBottomChrome = fixedBottomView
-        fixedBottomChromeIsComposer = navigation.destination is HostDestination.Conversation ||
-            navigation.destination == HostDestination.Dialer
-        headerViews = emptyList()
-        // Width cap and pinned-bar placement before the next frame, not a post later.
-        updateAdaptiveLayout()
-        host.post { restoreInputFocusIfNeeded() }
-        return true
-    }
-
-    private fun updateAdaptiveLayout() {
-        if (isDestroyed || isFinishing) return
-        val host = adaptiveHost ?: return
-        if (host.width <= 0 || host.height <= 0) return
-        val metricsBounds = runCatching {
-            WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(this).bounds
-        }.getOrNull()
-        // FoldingFeature bounds and child coordinates are window-local. Prefer WindowMetrics when
-        // its extent matches the measured host; a differing absolute window rect must not skew hinge math.
-        val windowWidth = metricsBounds?.width()?.takeIf { it == host.width } ?: host.width
-        val windowHeight = metricsBounds?.height()?.takeIf { it == host.height } ?: host.height
-        val density = resources.displayMetrics.density
-        val decision = AdaptiveWindowLayoutPolicy.calculate(
-            windowWidthPx = windowWidth,
-            windowHeightPx = windowHeight,
-            density = density,
-            safeLeftPx = safeWindowInsets.left,
-            safeTopPx = safeWindowInsets.top,
-            safeRightPx = safeWindowInsets.right,
-            safeBottomPx = safeWindowInsets.bottom,
-            fold = foldGeometry,
-        )
-        var singleFoldPaneWidth: Int? = null
-        if (decision.mode == AdaptiveLayoutDecision.Mode.HORIZONTAL_FOLD) {
-            if (currentPanels != null && !imeVisible) {
-                moveDashboardIntoHorizontalFold(host, decision, windowHeight)
-                return
-            }
-            val focusToRestore = restoreDashboardToScroll(host)
-            singleFoldPaneWidth = constrainSinglePageToHorizontalPane(host, decision)
-            if (currentPanels != null && focusToRestore != null) {
-                restoreAdaptiveFocusAfterLayout(host, focusToRestore, imeVisible)
-            }
-        } else if (foldGeometry?.let { it.separating && it.axis == FoldGeometry.Axis.VERTICAL } == true && currentPanels == null) {
-            restoreDashboardToScroll(host)
-            singleFoldPaneWidth = constrainSinglePageToVerticalPane(host)
-        } else {
-            restoreDashboardToScroll(host)
-            mainScroll?.let {
-                if (it.visibility != View.VISIBLE) it.visibility = View.VISIBLE
-                setLayoutParamsIfChanged(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            }
-        }
-
-        val availableWidthPx = singleFoldPaneWidth
-            ?: (host.width - safeWindowInsets.left - safeWindowInsets.right).coerceAtLeast(0)
-        val maxContentWidthPx = dp(decision.contentMaxWidthDp)
-        val verticalFoldDashboard = currentPanels != null && foldGeometry?.let {
-            it.separating && it.axis == FoldGeometry.Axis.VERTICAL
-        } == true
-        val contentWidth = if (verticalFoldDashboard) availableWidthPx else minOf(availableWidthPx, maxContentWidthPx)
-        positionFixedBottomChrome(host, decision, windowHeight)
-        currentContent?.let {
-            setLayoutParamsIfChanged(
-                it,
-                FrameLayout.LayoutParams(
-                    contentWidth,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-                ),
-            )
-        }
-        val panels = currentPanels
-        val primary = primaryPanel
-        val secondary = secondaryPanel
-        if (panels != null && primary != null && secondary != null) {
-            val twoColumns = decision.mode == AdaptiveLayoutDecision.Mode.TWO_COLUMNS
-            val targetOrientation = if (twoColumns) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            if (panels.orientation != targetOrientation) panels.orientation = targetOrientation
-            setLayoutParamsIfChanged(
-                panels,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-            if (twoColumns) {
-                val primaryWeight = decision.leadingWeight.coerceAtLeast(1f)
-                val secondaryWeight = decision.trailingWeight.coerceAtLeast(1f)
-                setLayoutParamsIfChanged(primary, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, primaryWeight))
-                setLayoutParamsIfChanged(secondary, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, secondaryWeight))
-                panelSpacer?.let { spacer ->
-                    if (spacer.visibility != View.VISIBLE) spacer.visibility = View.VISIBLE
-                    setLayoutParamsIfChanged(spacer, LinearLayout.LayoutParams(dp(decision.hingeGapDp), 1))
-                }
-            } else {
-                setLayoutParamsIfChanged(primary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                setLayoutParamsIfChanged(secondary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                panelSpacer?.let { spacer ->
-                    if (spacer.visibility != View.GONE) spacer.visibility = View.GONE
-                    setLayoutParamsIfChanged(spacer, LinearLayout.LayoutParams(0, 0))
-                }
-            }
-        }
-    }
-
-    private fun positionFixedBottomChrome(host: FrameLayout, decision: AdaptiveLayoutDecision, windowHeight: Int) {
-        val chrome = fixedBottomChrome ?: return
-        if (chrome.parent !== host) return
-        val safeWidth = (host.width - safeWindowInsets.left - safeWindowInsets.right).coerceAtLeast(0)
-        var paneLeft = safeWindowInsets.left
-        var paneWidth = safeWidth
-        val verticalGravity = Gravity.BOTTOM
-        var bottomMargin = 0
-        val fold = foldGeometry?.takeIf { it.separating }
-        if (fold?.axis == FoldGeometry.Axis.VERTICAL) {
-            val leftWidth = (fold.startPx - safeWindowInsets.left).coerceAtLeast(0)
-            val rightWidth = (host.width - safeWindowInsets.right - fold.endPx).coerceAtLeast(0)
-            if (leftWidth >= rightWidth) {
-                paneLeft = safeWindowInsets.left
-                paneWidth = leftWidth
-            } else {
-                paneLeft = fold.endPx
-                paneWidth = rightWidth
-            }
-        } else if (fold?.axis == FoldGeometry.Axis.HORIZONTAL) {
-            val selection = selectLargestSafeHorizontalPane(windowHeight, decision, fold)
-            val availableBottom = (host.height - safeWindowInsets.bottom).coerceAtLeast(safeWindowInsets.top)
-            val topPane = selection.selectedPane == HorizontalPaneSelection.Pane.TOP
-            val physicalGap = (fold.endPx - fold.startPx).coerceAtLeast(0)
-            val totalClearance = (dp(decision.hingeGapDp) - physicalGap).coerceAtLeast(dp(16))
-            val topClearance = totalClearance / 2
-            if (topPane) {
-                val topPaneBottom = (fold.startPx - topClearance).coerceAtLeast(safeWindowInsets.top)
-                bottomMargin = (availableBottom - topPaneBottom).coerceAtLeast(0)
-            } else {
-                bottomMargin = (availableBottom - (host.height - safeWindowInsets.bottom)).coerceAtLeast(0)
-            }
-        }
-        val contentMax = dp(decision.contentMaxWidthDp)
-        val width = if (fixedBottomChromeIsComposer) minOf(paneWidth, contentMax) else paneWidth
-        if (fixedBottomChromeIsComposer) paneLeft += (paneWidth - width).coerceAtLeast(0) / 2
-        val horizontalGravity = if (fold?.axis == FoldGeometry.Axis.VERTICAL || fixedBottomChromeIsComposer) Gravity.LEFT else Gravity.FILL_HORIZONTAL
-        val gravity = horizontalGravity or verticalGravity
-        val params = FrameLayout.LayoutParams(
-            width.coerceAtLeast(dp(1)),
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            gravity,
-        ).apply {
-            leftMargin = (paneLeft - safeWindowInsets.left).coerceAtLeast(0)
-            this.bottomMargin = bottomMargin
-        }
-        setLayoutParamsIfChanged(chrome, params)
-    }
-
-    private fun moveDashboardIntoHorizontalFold(host: FrameLayout, decision: AdaptiveLayoutDecision, windowHeight: Int) {
-        val panels = currentPanels ?: return
-        val primary = primaryPanel ?: return
-        val secondary = secondaryPanel ?: return
-        var focusToRestore: String? = null
-        if (horizontalTopScroll == null || horizontalBottomScroll == null) {
-            focusToRestore = focusedInputKey()
-            val mergedScrollY = mainScroll?.scrollY ?: savedScrollY
-            when (focusToRestore) {
-                "composeRecipient", "composeBody", "search" -> savedBottomScrollY = mergedScrollY
-                "callDestination" -> savedTopScrollY = mergedScrollY
-            }
-            mainScroll?.let { host.removeView(it) }
-            val topContent = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(20), dp(16), dp(20), dp(16))
-            }
-            val bottomContent = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(20), dp(16), dp(20), dp(28))
-            }
-            headerViews.forEach { header ->
-                (header.parent as? ViewGroup)?.removeView(header)
-                topContent.addView(header)
-            }
-            panels.removeView(primary)
-            panelSpacer?.let(panels::removeView)
-            panels.removeView(secondary)
-            topContent.addView(primary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            bottomContent.addView(secondary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            val topScroll = ScrollView(this).apply {
-                id = R.id.horizontal_fold_top_scroll
-                isFillViewport = false
-                clipToPadding = false
-                setOnScrollChangeListener { _, _, scrollY, _, _ -> savedTopScrollY = scrollY }
-            }
-            val bottomScroll = ScrollView(this).apply {
-                id = R.id.horizontal_fold_bottom_scroll
-                isFillViewport = false
-                clipToPadding = false
-                setOnScrollChangeListener { _, _, scrollY, _, _ -> savedBottomScrollY = scrollY }
-            }
-            topScroll.addView(topContent, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            bottomScroll.addView(bottomContent, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            horizontalTopContent = topContent
-            horizontalBottomContent = bottomContent
-            horizontalTopScroll = topScroll
-            horizontalBottomScroll = bottomScroll
-        }
-
-        val topScroll = horizontalTopScroll ?: return
-        val bottomScroll = horizontalBottomScroll ?: return
-        if (mainScroll?.visibility != View.VISIBLE) mainScroll?.visibility = View.VISIBLE
-        if (topScroll.parent == null) host.addView(topScroll)
-        if (bottomScroll.parent == null) host.addView(bottomScroll)
-
-        val fold = foldGeometry?.takeIf { it.separating && it.axis == FoldGeometry.Axis.HORIZONTAL }
-        val safePanes = fold?.let { selectLargestSafeHorizontalPane(windowHeight, decision, it) }
-        val availableHeight = (host.height - safeWindowInsets.top - safeWindowInsets.bottom).coerceAtLeast(0)
-        val topHeight = minOf(availableHeight, safePanes?.topHeightPx ?: 0)
-        val bottomHeight = minOf(availableHeight, safePanes?.bottomHeightPx ?: 0)
-        topScroll.visibility = if (topHeight > 0) View.VISIBLE else View.GONE
-        bottomScroll.visibility = if (bottomHeight > 0) View.VISIBLE else View.GONE
-        setLayoutParamsIfChanged(topScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, topHeight, Gravity.TOP))
-        setLayoutParamsIfChanged(bottomScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bottomHeight, Gravity.BOTTOM))
-        host.post {
-            topScroll.scrollTo(0, savedTopScrollY)
-            bottomScroll.scrollTo(0, savedBottomScrollY)
-            focusToRestore?.let { restoreAdaptiveFocusAfterLayout(host, it, imeVisible) }
-        }
-    }
-
-    private fun constrainSinglePageToHorizontalPane(
-        host: FrameLayout,
-        decision: AdaptiveLayoutDecision,
-    ): Int {
-        val fold = foldGeometry ?: return (host.width - safeWindowInsets.left - safeWindowInsets.right).coerceAtLeast(0)
-        val selection = selectLargestSafeHorizontalPane(host.height, decision, fold)
-        val availableHeight = (host.height - safeWindowInsets.top - safeWindowInsets.bottom).coerceAtLeast(0)
-        val scroll = mainScroll ?: return (host.width - safeWindowInsets.left - safeWindowInsets.right).coerceAtLeast(0)
-        val onTop = selection.selectedPane == HorizontalPaneSelection.Pane.TOP
-        val paneHeight = minOf(availableHeight, selection.selectedHeightPx)
-        val paneVisibility = if (paneHeight > 0) View.VISIBLE else View.GONE
-        if (scroll.visibility != paneVisibility) {
-            scroll.visibility = paneVisibility
-        }
-        setLayoutParamsIfChanged(
-            scroll,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                paneHeight,
-                if (onTop) Gravity.TOP else Gravity.BOTTOM,
-            ),
-        )
-        return (host.width - safeWindowInsets.left - safeWindowInsets.right).coerceAtLeast(0)
-    }
-
-    private fun constrainSinglePageToVerticalPane(host: FrameLayout): Int {
-        val fold = foldGeometry ?: return (host.width - safeWindowInsets.left - safeWindowInsets.right).coerceAtLeast(0)
-        val leftWidth = (fold.startPx - safeWindowInsets.left).coerceAtLeast(0)
-        val rightWidth = (host.width - safeWindowInsets.right - fold.endPx).coerceAtLeast(0)
-        val useLeft = leftWidth >= rightWidth
-        val paneWidth = if (useLeft) leftWidth else rightWidth
-        val scroll = mainScroll ?: return paneWidth
-        setLayoutParamsIfChanged(
-            scroll,
-            FrameLayout.LayoutParams(
-                paneWidth.coerceAtLeast(dp(1)),
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                if (useLeft) Gravity.LEFT else Gravity.RIGHT,
-            ),
-        )
-        return paneWidth
-    }
-
-    private fun restoreDashboardToScroll(host: FrameLayout): String? {
-        if (horizontalTopContent == null || horizontalBottomContent == null) return null
-        val content = currentContent ?: return null
-        val panels = currentPanels ?: return null
-        val primary = primaryPanel ?: return null
-        val secondary = secondaryPanel ?: return null
-        val focusKey = focusedInputKey()
-        savedTopScrollY = horizontalTopScroll?.scrollY ?: savedTopScrollY
-        savedBottomScrollY = horizontalBottomScroll?.scrollY ?: savedBottomScrollY
-        savedScrollY = when (focusKey) {
-            "composeRecipient", "composeBody", "search" -> savedBottomScrollY
-            "callDestination" -> savedTopScrollY
-            else -> maxOf(savedTopScrollY, savedBottomScrollY)
-        }
-        headerViews.forEach { header ->
-            (header.parent as? ViewGroup)?.removeView(header)
-            content.addView(header, content.indexOfChild(panels).coerceAtLeast(0))
-        }
-        (primary.parent as? ViewGroup)?.removeView(primary)
-        (secondary.parent as? ViewGroup)?.removeView(secondary)
-        val spacer = panelSpacer
-        panels.removeAllViews()
-        panels.addView(primary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        if (spacer != null) panels.addView(spacer, LinearLayout.LayoutParams(0, 0))
-        panels.addView(secondary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        horizontalTopScroll?.let(host::removeView)
-        horizontalBottomScroll?.let(host::removeView)
-        mainScroll?.let { if (it.parent == null) host.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
-        horizontalTopScroll = null
-        horizontalBottomScroll = null
-        horizontalTopContent = null
-        horizontalBottomContent = null
-        mainScroll?.let { scroll ->
-            scroll.visibility = View.VISIBLE
-            scroll.post { scroll.scrollTo(0, savedScrollY) }
-        }
-        return focusKey
-    }
-
-    private fun selectLargestSafeHorizontalPane(
-        windowHeight: Int,
-        decision: AdaptiveLayoutDecision,
-        fold: FoldGeometry,
-    ): HorizontalPaneSelection {
-        val physicalGap = (fold.endPx - fold.startPx).coerceAtLeast(0)
-        val totalClearance = (dp(decision.hingeGapDp) - physicalGap).coerceAtLeast(dp(16))
-        val topClearance = totalClearance / 2
-        return AdaptiveWindowLayoutPolicy.largestSafeHorizontalPane(
-            windowHeightPx = windowHeight,
-            safeTopPx = safeWindowInsets.top,
-            safeBottomPx = safeWindowInsets.bottom,
-            fold = fold,
-            topClearancePx = topClearance,
-            bottomClearancePx = totalClearance - topClearance,
-        )
-    }
-
-    private fun restoreAdaptiveFocusAfterLayout(host: View, key: String, showIme: Boolean) {
-        host.post {
-            val target = when (key) {
-                "composeRecipient" -> composeRecipient
-                "composeBody" -> composeBody
-                "callDestination" -> callDestinationEdit
-                "search" -> searchEdit
-                "callSearch" -> callSearchEdit
-                else -> null
-            } ?: return@post
-            target.requestFocus()
-            if (showIme) target.post { WindowCompat.getInsetsController(window, target).show(WindowInsetsCompat.Type.ime()) }
-        }
-    }
-
-    private fun focusedInputKey(): String? {
-        val focused = currentFocus ?: return null
-        return when {
-            composeRecipient != null && focused === composeRecipient -> "composeRecipient"
-            composeBody != null && focused === composeBody -> "composeBody"
-            callDestinationEdit != null && focused === callDestinationEdit -> "callDestination"
-            searchEdit != null && focused === searchEdit -> "search"
-            callSearchEdit != null && focused === callSearchEdit -> "callSearch"
-            else -> null
-        }
-    }
-
-    private fun setLayoutParamsIfChanged(view: View, next: ViewGroup.LayoutParams) {
-        val current = view.layoutParams
-        if (current == null || !sameLayoutParams(current, next)) view.layoutParams = next
-    }
-
-    private fun sameLayoutParams(first: ViewGroup.LayoutParams, second: ViewGroup.LayoutParams): Boolean {
-        if (first.javaClass != second.javaClass || first.width != second.width || first.height != second.height) return false
-        if (first is ViewGroup.MarginLayoutParams && second is ViewGroup.MarginLayoutParams) {
-            if (first.leftMargin != second.leftMargin || first.topMargin != second.topMargin ||
-                first.rightMargin != second.rightMargin || first.bottomMargin != second.bottomMargin ||
-                first.getMarginStart() != second.getMarginStart() || first.getMarginEnd() != second.getMarginEnd()
-            ) return false
-        }
-        return when {
-            first is FrameLayout.LayoutParams && second is FrameLayout.LayoutParams -> first.gravity == second.gravity
-            first is LinearLayout.LayoutParams && second is LinearLayout.LayoutParams ->
-                first.weight == second.weight && first.gravity == second.gravity
-            else -> true
-        }
-    }
-
-    private fun restoreInputFocusIfNeeded() {
-        val key = restoreFocusedInput ?: return
-        val target = when (key) {
-            "composeRecipient" -> composeRecipient
-            "composeBody" -> composeBody
-            "callDestination" -> callDestinationEdit
-            "search" -> searchEdit
-            "callSearch" -> callSearchEdit
-            else -> null
-        }
-        if (target == null) {
-            restoreFocusedInput = null
-            return
-        }
-        restoreFocusedInput = null
-        target.requestFocus()
-        if (restoreImeVisible) {
-            restoreImeVisible = false
-            target.post { WindowCompat.getInsetsController(window, target).show(WindowInsetsCompat.Type.ime()) }
-        }
-    }
-
-    private fun title(text: String): TextView = MaterialTextView(this).apply {
-        this.text = text
-        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_DisplaySmall)
-        setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurface))
-        setPadding(dp(4), dp(32), dp(8), dp(12))
-    }
-
-    private fun sectionTitle(text: String): TextView = MaterialTextView(this).apply {
-        this.text = text
-        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
-        setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurface))
-        setPadding(0, dp(22), 0, dp(8))
-    }
-
-    private fun label(text: String): TextView = MaterialTextView(this).apply {
-        this.text = text
-        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
-        setTextColor(materialColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
-        setPadding(0, dp(8), 0, dp(4))
-    }
 
     /** Body text; [selectable] must be false inside clickable rows, where selection would swallow the tap. */
     private fun body(text: String, selectable: Boolean = true): TextView = MaterialTextView(this).apply {
@@ -4480,15 +3711,6 @@ class MainActivity : AppCompatActivity() {
             .setNeutralButton("清空") { _, _ -> log.clear(this) }
             .setNegativeButton("关闭", null)
             .show()
-    }
-
-    private fun smsArchiveEntryButton(): View = HostUi.tile(this, HostUi.Position.LAST, "短信备份与归档",
-        icon = R.drawable.ic_ui_archive,
-        trailing = HostUi.chevron(this),
-        onClick = { startActivity(Intent(this, com.callagent.host.backup.HostSmsBackupActivity::class.java)) }
-    ).apply {
-        id = R.id.sms_backup_archive_entry
-        contentDescription = "短信备份与归档"
     }
 
     private fun fullWidthParams(top: Int = 0, bottom: Int = 0): LinearLayout.LayoutParams =

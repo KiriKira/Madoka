@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 
-DIALER_DESTINATION_HINT = "联系人或号码"
+DIALER_DESTINATION_HINT = "输入号码"
 
 SMOKE_MODULE_PATH = Path(__file__).with_name("android-ui-smoke.py")
 SMOKE_SPEC = importlib.util.spec_from_file_location("android_ui_smoke", SMOKE_MODULE_PATH)
@@ -88,18 +88,14 @@ class PairedUiFixture(SMOKE_MODULE.Smoke):
             resource_id = current.attrib.get("resource-id", "")
             if (current.attrib.get("scrollable") == "true" or
                     resource_id.endswith("/main_content_scroll") or
-                    resource_id.endswith("/horizontal_fold_top_scroll") or
-                    resource_id.endswith("/horizontal_fold_bottom_scroll")):
+                    resource_id.endswith("/detail_content_scroll")):
                 bounds = self.parse_bounds(current.attrib.get("bounds", ""))
                 if bounds:
                     return without_bottom_navigation(bounds)
             current = parents.get(current)
 
-        preferred = ("horizontal_fold_bottom_scroll" if
-                     selector in {"sms_search", "sms_recipient", "sms_body"} or
-                     selector.startswith("SYNTHETIC UI fixture") else
-                     "horizontal_fold_top_scroll")
-        scroll = self.find_node(root, preferred)
+        # With two panes, conversations and settings pages are in the second one.
+        scroll = self.find_node(root, "detail_content_scroll")
         if scroll is None:
             scroll = self.find_node(root, "main_content_scroll")
         bounds = self.parse_bounds(scroll.attrib.get("bounds", "")) if scroll is not None else None
@@ -329,11 +325,12 @@ class PairedUiFixture(SMOKE_MODULE.Smoke):
         keys = [f"keypad_{digit}" for digit in "123456789"] + ["keypad_star", "keypad_0", "keypad_hash"]
         missing_keys = [key for key in keys
                         if (node := self.find_node(root, key)) is None or not self.node_is_on_screen(node)]
-        dialpad_ok = (self.find_text_node(root, "拨号") is not None and
+        search = self.find_node(root, "dialer_search")
+        dialpad_ok = (search is not None and self.node_is_on_screen(search) and
                       keypad is not None and self.node_is_on_screen(keypad) and
                       destination is not None and self.node_is_on_screen(destination) and not missing_keys)
-        self.record_fixture_stage("fixture_dialpad", "paired_dialpad", root, ("拨号",),
-                                  f"Separate dialpad shows destination and all 12 keys; missing={missing_keys}; no call was made",
+        self.record_fixture_stage("fixture_dialpad", "paired_dialpad", root, (),
+                                  f"Separate dialpad shows contact search, destination and all 12 keys; missing={missing_keys}; no call was made",
                                   status_override=None if dialpad_ok else "fail")
         if not dialpad_ok:
             raise RuntimeError("Paired dialpad destination or one of its 12 keys is missing")
@@ -621,14 +618,17 @@ class PairedUiFixture(SMOKE_MODULE.Smoke):
         # so wait for the top of Settings instead.
         root = self.wait_for_app_tree(
             lambda tree: self.find_text_node(tree, "设置") is not None and
-            self.find_node(tree, "settings_device_list") is not None,
+            self.find_node(tree, "settings_section_devices") is not None,
             "paired_settings"
         )
         root = self.capture("paired_settings")
         settings_title = self.find_text_node(root, "设置")
-        # The device list marks this phone; the server row shows only its account.
-        paired_label = self.find_text_containing(root, "此手机")
-        settings_ok = settings_title is not None and self.node_is_on_screen(settings_title) and paired_label is not None
+        # Only a paired phone lists its server and devices; an unpaired one shows the pairing form.
+        device_entry = self.find_node(root, "settings_section_devices")
+        server_entry = self.find_node(root, "settings_section_server")
+        settings_ok = (settings_title is not None and self.node_is_on_screen(settings_title) and
+                       device_entry is not None and server_entry is not None and
+                       self.find_node(root, "pairing_server") is None)
         self.record_fixture_stage("fixture_settings", "paired_settings", root,
                                   ("设置",),
                                   "Paired Settings shows this device state; automatic sync has no user toggle",
@@ -636,6 +636,12 @@ class PairedUiFixture(SMOKE_MODULE.Smoke):
         if not settings_ok:
             raise RuntimeError("Paired settings page does not show the current device state")
 
+        root = self.fixture_ensure_visible(root, resource_id="settings_section_devices", name="paired_settings_section")
+        self.tap_node(self.require_node(root, "settings_section_devices", "Paired devices entry"), "open_paired_devices")
+        root = self.wait_for_app_tree(lambda tree: self.find_node(tree, "settings_device_list") is not None,
+                                      "paired_settings_devices_page")
+        if self.find_text_containing(root, "此手机") is None:
+            raise RuntimeError("The device list does not mark this phone")
         paired_host = self.find_text_containing(root, "SYNTHETIC Tablet Host")
         if paired_host is None or not self.node_is_on_screen(paired_host):
             root = self.fixture_ensure_visible(root, text="SYNTHETIC Tablet Host", name="paired_settings_device_list")
@@ -650,6 +656,9 @@ class PairedUiFixture(SMOKE_MODULE.Smoke):
         if not devices_ok:
             raise RuntimeError("Settings did not display the synthetic paired device list")
 
+        self.shell("input", "keyevent", "KEYCODE_BACK", check=True, label="close_paired_devices")
+        root = self.wait_for_app_tree(lambda tree: self.find_node(tree, "settings_section_devices") is not None,
+                                      "paired_settings_after_devices")
         root = self.fixture_ensure_visible(root, resource_id="sms_backup_archive_entry",
                                            name="paired_settings_backup")
         root = self.capture("paired_settings_backup")

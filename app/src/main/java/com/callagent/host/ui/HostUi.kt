@@ -164,13 +164,14 @@ object HostUi {
         summary: CharSequence? = null,
         icon: Int? = null,
         trailing: View? = null,
+        fillAttr: Int = MaterialR.attr.colorSurfaceContainer,
         onClick: (() -> Unit)? = null,
     ): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = dp(context, 64)
         setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
-        background = tileBackground(context, position)
+        background = tileBackground(context, position, fillAttr)
         layoutParams = tileParams(context, position)
         if (onClick != null) {
             isClickable = true
