@@ -17,6 +17,7 @@ import com.callagent.host.data.ApiClient
 import com.callagent.host.data.ApiFailure
 import com.callagent.host.data.HostSession
 import com.callagent.host.data.RemoteCall
+import com.callagent.host.data.RequestBudget
 import com.callagent.host.data.localTerminalNotice
 import com.callagent.host.data.SessionChanged
 import com.callagent.host.data.SessionNeedsPairing
@@ -55,6 +56,8 @@ class HostCallService : android.app.Service() {
     private val callbackDefaultNetwork = AtomicReference<Network?>(null)
     private var networkUnavailable = false
     private var controlRetryPending = false
+    /** The latest check of a call after a change of network; an older one stops retrying. */
+    private var authorityCheck = 0L
     private val networkRecoveryPolicy = NetworkRecoveryPolicy()
     private var networkLossWindow: NetworkRecoveryPolicy.LossWindow? = null
     private var networkLossTimeout: Runnable? = null
@@ -1139,19 +1142,30 @@ class HostCallService : android.app.Service() {
         call: CallSession,
         network: Network,
         generation: Long,
-        eventGeneration: Long
+        eventGeneration: Long,
+        check: Long = ++authorityCheck,
+        since: Long = SystemClock.elapsedRealtime(),
+        attempt: Int = 0
     ) {
+        if (check != authorityCheck) return
         if (!isCurrentRecoveredNetwork(network, generation, eventGeneration) || CallRuntime.snapshot(call.callId) == null) return
         val session = runCatching { requireClientSession() }.getOrElse {
             failCall(call.callId, "The paired session is unavailable after network recovery")
             return
         }
         val remote = try {
-            apiForCurrentSession().getCall(call.callId)
-        } catch (_: Exception) {
-            if (isCurrentRecoveredNetwork(network, generation, eventGeneration) && CallRuntime.snapshot(call.callId) != null) {
-                failCall(call.callId, "Could not verify the call after network recovery")
+            RequestBudget.until(SystemClock.elapsedRealtime() + CallAuthorityRetry.REQUEST_MILLIS).use { budget ->
+                budget.run { apiForCurrentSession().getCall(call.callId) }
             }
+        } catch (failure: Exception) {
+            if (!isCurrentRecoveredNetwork(network, generation, eventGeneration) || CallRuntime.snapshot(call.callId) == null) return
+            val retryIn = CallAuthorityRetry.delayMillis(failure, attempt, SystemClock.elapsedRealtime() - since)
+            if (retryIn == null) failCall(call.callId, "Could not verify the call after network recovery")
+            else mainHandler.postDelayed({
+                executeOnIo {
+                    verifyCallAuthorityAfterNetworkRecovery(call, network, generation, eventGeneration, check, since, attempt + 1)
+                }
+            }, retryIn)
             return
         }
         if (!isCurrentRecoveredNetwork(network, generation, eventGeneration)) return

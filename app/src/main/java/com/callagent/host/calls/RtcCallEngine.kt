@@ -575,6 +575,8 @@ internal class RtcCallEngine(
         if(!closed.compareAndSet(false,true))return
         polling.close()
         synchronized(budgetGuard) { activeBudgets.forEach { it.close() }; activeBudgets.clear() }
+        // Before the sessions close below: what each then sends to close its leg must get through.
+        legBudgets.forEach { it.close() }
         if (recoveryArmed) { recoveryArmed = false; RtcFailureRecovery.cancel(context) }
         if (sleepyActive) { sleepyActive = false; RtcSleepyListening.cancel(context) }
         NodeControlSocket.unlisten(socketOwner)
