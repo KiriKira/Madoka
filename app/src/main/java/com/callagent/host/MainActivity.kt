@@ -1151,7 +1151,6 @@ class MainActivity : AppCompatActivity() {
         shownThreads = null
         renderMessagesStatus()
         renderSmsThreads()
-        if (session == null) content.addView(pairingPrompt("完成配对后可在这里收发短信。"))
         // Google Messages: an extended "start chat" button that makes itself small while one reads on.
         val compose = ExtendedFloatingActionButton(this).apply {
             id = R.id.sms_compose_fab
@@ -1189,6 +1188,7 @@ class MainActivity : AppCompatActivity() {
         if (session == null) {
             list.removeAllViews()
             shownThreads = null
+            list.addView(pairingPrompt("完成配对后可在这里收发短信。"))
             return
         }
         val allThreads = smsThreadCache ?: SmsThreadIndex.build(
@@ -1281,7 +1281,7 @@ class MainActivity : AppCompatActivity() {
     /** The second pane before a conversation is chosen. */
     private fun conversationPlaceholder(key: String): PanePage {
         val content = pageContent().apply { gravity = Gravity.CENTER }
-        content.addView(emptyState(if (session == null) "完成配对后可在这里收发短信。" else "选择一个会话，或写一条新短信。", R.drawable.ic_ui_chat)
+        content.addView(emptyState(if (session == null) "配对后，选中的会话会显示在这里。" else "选择一个会话，或写一条新短信。", R.drawable.ic_ui_chat)
             .apply { id = R.id.detail_placeholder })
         return PanePage(key, content, refresh = { true })
     }

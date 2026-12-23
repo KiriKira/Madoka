@@ -123,6 +123,7 @@ class CallSessionCoordinator {
         else state.copy(phase = CallPhase.ANSWERING)
     }
 
+    @JvmOverloads
     @Synchronized
     fun connected(callId: String, nowNanos: Long = System.nanoTime()): Boolean = update(callId) { state ->
         if (state.phase !in setOf(CallPhase.ANSWERING, CallPhase.DIALING, CallPhase.OUTBOUND_RINGING)) null

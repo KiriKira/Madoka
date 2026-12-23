@@ -49,6 +49,18 @@ class MainActivityFoldTest {
         Shadows.shadowOf(app).grantPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION", Manifest.permission.READ_CONTACTS)
     }
 
+    /** The emulator checks look for this list before anything is paired, too. */
+    @Test
+    @Config(qualifiers = INNER_UPRIGHT)
+    fun messagesSayWhatIsMissingInPlaceOfTheListUntilPaired() = launch { controller ->
+        val activity = controller.get()
+        activity.view<View>(R.id.tab_messages).performClick()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val list = activity.view<ViewGroup>(R.id.sms_thread_list)
+        assertEquals(1, list.childCount)
+        assertTrue("the prompt takes the list's place", list.isShown && list.height > 0)
+    }
+
     @Test
     @Config(qualifiers = COVER)
     fun contactsCanBeSearchedByNameWithTheSystemKeyboard() = launch { controller ->
