@@ -21,6 +21,8 @@ object Motion {
     val SPRING = PathInterpolator(0.34f, 1.3f, 0.64f, 1f)
 
     private const val ENTER_MS = 320L
+    /** Tabs are switched often and without looking; the page has to be there when the finger leaves. */
+    private const val FADE_MS = 160L
 
     enum class Enter {
         /** Another tab: no direction. */
@@ -46,8 +48,9 @@ object Motion {
             Enter.FORWARD -> page.translationX = shift
             Enter.BACKWARD -> page.translationX = -shift
         }
+        // No withLayer(): it would draw the whole page inside the tap, before it is even laid out.
         page.animate().alpha(1f).translationX(0f).translationY(0f)
-            .setDuration(ENTER_MS).setInterpolator(ARRIVE).withLayer().start()
+            .setDuration(if (how == Enter.FADE) FADE_MS else ENTER_MS).setInterpolator(ARRIVE).start()
     }
 
     /** Comes up from below: the docked dial pad, a new message. */

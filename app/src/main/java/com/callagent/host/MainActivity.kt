@@ -103,6 +103,7 @@ import com.callagent.host.ui.HostNavigationState
 import com.callagent.host.ui.HostTab
 import com.callagent.host.ui.DialerSimChoice
 import com.callagent.host.ui.PhoneRowView
+import com.callagent.host.ui.RowList
 import com.callagent.host.ui.SmsPeerKey
 import com.callagent.host.ui.SmsThread
 import com.callagent.host.ui.SmsThreadIndex
@@ -142,6 +143,8 @@ class MainActivity : AppCompatActivity() {
     private val executor = Executors.newSingleThreadExecutor()
     /** Node probes may take seconds; they never delay user actions on [executor]. */
     private val nodeExecutor = Executors.newSingleThreadExecutor()
+    /** Reads the messages ahead of the tab that shows them. */
+    private val threadsExecutor = Executors.newSingleThreadExecutor()
     private lateinit var sessionStore: SessionStore
     private lateinit var preferences: ClientPreferences
     private lateinit var pairingForm: PairingFormViewModel
@@ -172,10 +175,10 @@ class MainActivity : AppCompatActivity() {
     private var dialerSearchEdit: EditText? = null
     private var phoneStatusSlot: LinearLayout? = null
     private var messagesStatusSlot: LinearLayout? = null
-    /** What the lists currently show; the same again is not drawn again. */
-    private var shownCallHistory: Any? = null
+    /** What is currently shown; the same again is not drawn again. */
+    private var shownPhoneStatus: Any? = null
+    private var shownMessagesStatus: Any? = null
     private var shownPhoneContacts: List<ContactEntry>? = null
-    private var shownThreads: Any? = null
     private var shownConversation: Pair<List<SmsRecord>, Int>? = null
     private var navigation = HostNavigationState()
     private var draftSimId: String? = null
@@ -185,12 +188,16 @@ class MainActivity : AppCompatActivity() {
     private var smsThreadVisibleCount = 100
     private var smsConversationVisibleCount = 100
     private var smsConversationList: LinearLayout? = null
-    private var smsThreadList: LinearLayout? = null
-    private var smsThreadCache: List<SmsThread>? = null
-    private var callHistoryList: LinearLayout? = null
+    private var smsThreadRows: RowList? = null
+    /** The conversations, and the state of the messages they were made from. */
+    private var smsThreadCache: Pair<SmsThreadSource, List<SmsThread>>? = null
+    private var callHistoryRows: RowList? = null
+    private var callHistoryVisibleCount = 100
     private var dialerContactsList: LinearLayout? = null
     private var phoneContactsList: LinearLayout? = null
     private var callHistory: List<RemoteCall> = emptyList()
+    /** One row per call, and the history it was worked out from: that compares every call with the others. */
+    private var callHistoryOnce: Pair<List<RemoteCall>, List<RemoteCall>> = emptyList<RemoteCall>() to emptyList()
     private var callHistoryCursor: String? = null
     private var callHistoryLoading = false
     /** This phone's contacts A to Z, for names and for the dialer and new-message pickers. */
@@ -293,6 +300,7 @@ class MainActivity : AppCompatActivity() {
         private const val STATE_NAV_NEW = "host.navigation.new"
         private const val STATE_NAV_SECTION = "host.navigation.section"
         private const val STATE_NAV_TWO_PANES = "host.navigation.twoPanes"
+        private const val UNPAIRED = ":unpaired"
         private const val STATE_READING = "host.readingPositions"
         private const val STATE_DIALER_SEARCH = "host.navigation.dialerSearch"
         private const val STATE_CALL_SEARCH = "host.navigation.callSearch"
@@ -516,6 +524,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         executor.shutdownNow()
         nodeExecutor.shutdownNow()
+        threadsExecutor.shutdownNow()
         // What is still waiting to run belongs to this window and would find the database closed.
         mainHandler.removeCallbacksAndMessages(null)
         database.close()
@@ -637,8 +646,6 @@ class MainActivity : AppCompatActivity() {
      * over, e.g. once a message has been handed over for sending.
      */
     private fun renderCurrentScreen(preserveInput: Boolean = true) {
-        // Rebuilt once per render; search keystrokes only filter this in memory.
-        smsThreadCache = null
         val entrance = pageEntrance
         pageEntrance = null
         val focusKey = if (preserveInput) focusedInputKey() ?: restoreFocusedInput else null
@@ -670,19 +677,24 @@ class MainActivity : AppCompatActivity() {
             restoreImeVisible = keyboard
             scaffold.post { restoreInputFocusIfNeeded() }
         }
+        prepareSmsThreads()
     }
 
     /** Returns whether [pane] got a new page, rather than its page's new data. */
     private fun showPage(pane: PaneView, destination: HostDestination?, keepPage: Boolean, entrance: Motion.Enter?): Boolean {
         val key = pageKey(destination)
         val current = pane.page
-        if (current != null && current.key == key && keepPage && current.refresh()) return false
+        val same = current?.key == key
+        if (same && keepPage && current?.refresh() == true) return false
         val position = pane.scrollPosition
-        if (current != null) {
-            readingPositions[current.key] = position
-            current.onGone()
-        }
-        val page = when (destination) {
+        if (current != null) readingPositions[current.key] = position
+        pane.putAway(forGood = same)
+        // Pages from before the phone was paired, or unpaired, say something else.
+        pane.drop { it.endsWith(UNPAIRED) != (session == null) }
+        // The other tab is as it was left, but for what is new.
+        val stayed = pane.hidden(key)?.takeIf { keepPage && it.refresh() }
+        if (stayed == null) pane.drop { it == key }
+        val page = stayed ?: when (destination) {
             null -> conversationPlaceholder(key)
             HostDestination.Home -> when (navigation.tab) {
                 HostTab.PHONE -> phoneHome(key)
@@ -693,7 +705,6 @@ class MainActivity : AppCompatActivity() {
             is HostDestination.Conversation -> conversationPage(key, destination)
             is HostDestination.Settings -> settingsPage(key, destination.section)
         }
-        val same = current?.key == key
         pane.show(
             page,
             position = when {
@@ -713,7 +724,7 @@ class MainActivity : AppCompatActivity() {
         HostDestination.Dialer -> "dialer"
         is HostDestination.Conversation -> "conversation:${destination.simId}:${destination.peer}:${destination.isNew}"
         is HostDestination.Settings -> "settings:${destination.section}"
-    } + if (session == null) ":unpaired" else ""
+    } + if (session == null) UNPAIRED else ""
 
     private fun updateNavigationBar(shown: Boolean) {
         val nav = scaffold.navigation
@@ -937,6 +948,7 @@ class MainActivity : AppCompatActivity() {
         val content = pageContent()
         val search = SearchBarView(this, "搜索姓名、拼音或号码", R.id.call_history_search, callSearchQuery) { typed ->
             callSearchQuery = typed
+            callHistoryVisibleCount = 100
             renderPhoneContacts()
             renderCallHistoryRows()
             updateContactQuery()
@@ -944,12 +956,12 @@ class MainActivity : AppCompatActivity() {
         callSearchEdit = search.input
         phoneStatusSlot = column().also(content::addView)
         phoneContactsList = column().also(content::addView)
-        callHistoryList = column(R.id.call_history_list).also(content::addView)
-        shownCallHistory = null
+        callHistoryRows = RowList(column(R.id.call_history_list).also(content::addView))
+        shownPhoneStatus = null
         shownPhoneContacts = null
         renderPhoneStatus()
         renderPhoneContacts()
-        renderCallHistoryRows()
+        renderCallHistoryRows(whole = opensFurtherDown(key))
         if (session == null) content.addView(pairingPrompt("完成配对后，通话记录会显示在这里。"))
         val open = if (twoPanes) null else floatingButton(FloatingActionButton(this).apply {
             id = R.id.dialer_open
@@ -959,7 +971,7 @@ class MainActivity : AppCompatActivity() {
             imageTintList = android.content.res.ColorStateList.valueOf(materialColor(com.google.android.material.R.attr.colorOnPrimaryContainer))
             setOnClickListener { navigate(navigation.openDialer()) }
         }, dp(56))
-        return PanePage(key, content, header = pageHeader(search), footer = open,
+        return PanePage(key, content, header = pageHeader(search), footer = open, stays = true,
             refresh = {
                 renderPhoneStatus()
                 renderPhoneContacts()
@@ -970,23 +982,33 @@ class MainActivity : AppCompatActivity() {
                 callSearchEdit = null
                 phoneStatusSlot = null
                 phoneContactsList = null
-                callHistoryList = null
+                callHistoryRows = null
             })
     }
+
+    /** A page that opens where it was being read needs its rows down to there. */
+    private fun opensFurtherDown(key: String): Boolean = (readingPositions[key] ?: 0) > 0
 
     /** What the user should know before calling: a call in progress, the old phone's state, settings still on their way. */
     private fun renderPhoneStatus() {
         val slot = phoneStatusSlot ?: return
+        val call = CallRuntime.currentSession?.takeIf { isLiveCallPhase(it.phase) }
+        val caller = call?.remoteNumber?.takeIf(String::isNotBlank)?.let { contactName(it) ?: it }
+        val gatewayStatus = if (session == null) null else presentGateway()
+        val reception = ReceptionV2.describe(ReceptionV2.status(this))
+        val shown = listOf(call?.callId, caller, gatewayStatus, reception)
+        if (shown == shownPhoneStatus) return
+        shownPhoneStatus = shown
         slot.removeAllViews()
-        CallRuntime.currentSession?.takeIf { isLiveCallPhase(it.phase) }?.let { call ->
+        if (call != null) {
             slot.addView(HostUi.tile(this, HostUi.Position.SINGLE, "返回通话",
-                summary = call.remoteNumber?.takeIf(String::isNotBlank)?.let { contactName(it) ?: it },
+                summary = caller,
                 icon = R.drawable.call_ui_phone, trailing = HostUi.chevron(this),
                 fillAttr = com.google.android.material.R.attr.colorPrimaryContainer,
                 onClick = { showCall(call.callId) }), fullWidthParams(top = 4, bottom = 8))
         }
-        if (session != null) slot.addView(gatewayStatusCard(compact = true))
-        ReceptionV2.describe(ReceptionV2.status(this))?.let { slot.addView(caption(it)) }
+        if (gatewayStatus != null) slot.addView(gatewayStatusCard(compact = true, gatewayStatus))
+        if (reception != null) slot.addView(caption(reception))
     }
 
     /** Matching people above the calls; with a second pane they are found there instead. */
@@ -1036,34 +1058,47 @@ class MainActivity : AppCompatActivity() {
         updateContactQuery()
     }
 
-    private fun renderCallHistoryRows() {
-        val list = callHistoryList ?: return
+    /** [whole]: every row at once, rather than a screenful now and the rest right after. */
+    private fun renderCallHistoryRows(whole: Boolean = false) {
+        val list = callHistoryRows ?: return
         val query = callSearchQuery.trim()
-        val calls = CallHistoryCache.collapseForks(callHistory).filter { call ->
+        if (callHistoryOnce.first !== callHistory) callHistoryOnce = callHistory to CallHistoryCache.collapseForks(callHistory)
+        val calls = callHistoryOnce.second.filter { call ->
             query.isEmpty() || listOfNotNull(call.from, call.to, call.reason).any { it.contains(query, ignoreCase = true) } ||
                 contactName(remoteNumber(call))?.let { ContactDirectory.nameMatches(it, query) } == true
         }
-        // A sync usually brings nothing new; rows that did not change are not rebuilt under the user's finger.
-        val shown = listOf(calls, calls.map { contactName(remoteNumber(it)) }, sims.map { it.simId to it.slotIndex },
-            callHistoryCursor, callHistoryLoading, java.time.LocalDate.now())
-        if (shown == shownCallHistory) return
-        shownCallHistory = shown
-        list.removeAllViews()
+        val today = java.time.LocalDate.now()
+        val rows = ArrayList<RowList.Row>()
         if (calls.isEmpty()) {
-            list.addView(emptyState(if (query.isEmpty()) "暂无通话记录" else "没有匹配的通话记录", R.drawable.host_nav_phone))
+            val message = if (query.isEmpty()) "暂无通话记录" else "没有匹配的通话记录"
+            rows += RowList.Row(message) { emptyState(message, R.drawable.host_nav_phone) }
         }
         // Google Phone groups recents by day: 今天 / 昨天 / 更早.
-        calls.groupBy { dayGroup(it.createdAt) }.forEach { (header, day) ->
-            list.addView(HostUi.groupHeader(this, header))
-            day.forEachIndexed { index, call -> list.addView(callHistoryRow(call, HostUi.position(index, day.size))) }
+        calls.take(callHistoryVisibleCount).groupBy { dayGroup(it.createdAt) }.forEach { (header, day) ->
+            rows += RowList.Row(header) { HostUi.groupHeader(this, header) }
+            day.forEachIndexed { index, call ->
+                val position = HostUi.position(index, day.size)
+                rows += RowList.Row(listOf(call, contactName(remoteNumber(call)), slotOf(call), position, today)) { callHistoryRow(call, position) }
+            }
         }
-        if (callHistoryCursor != null) {
-            val more = smallButton(if (callHistoryLoading) "正在载入…" else "更早通话")
-            more.isEnabled = !callHistoryLoading
-            more.setOnClickListener { loadMoreCallHistory() }
-            list.addView(more, fullWidthParams(top = 12))
+        val furtherHere = calls.size > callHistoryVisibleCount
+        if (furtherHere || callHistoryCursor != null) {
+            val label = if (callHistoryLoading) "正在载入…" else "更早通话"
+            rows += RowList.Row(label to furtherHere) {
+                smallButton(label).apply {
+                    isEnabled = !callHistoryLoading
+                    layoutParams = fullWidthParams(top = 12)
+                    setOnClickListener {
+                        callHistoryVisibleCount += 100
+                        if (furtherHere) renderCallHistoryRows() else loadMoreCallHistory()
+                    }
+                }
+            }
         }
+        list.show(rows, whole)
     }
+
+    private fun slotOf(call: RemoteCall): Int? = sims.firstOrNull { it.simId == call.simId }?.slotIndex
 
     private fun remoteNumber(call: RemoteCall): String =
         (if (call.direction in setOf("incoming", "inbound")) call.from else call.to).orEmpty()
@@ -1084,7 +1119,7 @@ class MainActivity : AppCompatActivity() {
             name = name ?: number.ifBlank { "未知号码" },
             detail = listOfNotNull(
                 note,
-                sims.firstOrNull { it.simId == call.simId }?.let { "SIM ${it.slotIndex + 1}" },
+                slotOf(call)?.let { "SIM ${it + 1}" },
                 formatCallTime(call.createdAt),
             ).joinToString(" · "),
             missed = missed,
@@ -1132,7 +1167,15 @@ class MainActivity : AppCompatActivity() {
         return PanePage(key, content, header = header,
             footer = dialPad.takeUnless { it.floating },
             footerYieldsToKeyboard = true,
-            refresh = { granted == (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) },
+            // Beside the calls it is part of the phone tab.
+            stays = twoPanes,
+            refresh = {
+                // A new message borrows the picker for its recipient.
+                val whole = granted == (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) &&
+                    (!granted || contactPicker?.parent === list)
+                if (whole) updateContactQuery()
+                whole
+            },
             onGone = {
                 dialerSearchEdit = null
                 dialerContactsList = null
@@ -1173,10 +1216,10 @@ class MainActivity : AppCompatActivity() {
         }
         searchEdit = search.input
         messagesStatusSlot = column().also(content::addView)
-        smsThreadList = column(R.id.sms_thread_list).also(content::addView)
-        shownThreads = null
+        smsThreadRows = RowList(column(R.id.sms_thread_list).also(content::addView))
+        shownMessagesStatus = null
         renderMessagesStatus()
-        renderSmsThreads()
+        renderSmsThreads(whole = opensFurtherDown(key))
         // Google Messages: an extended "start chat" button that makes itself small while one reads on.
         val compose = ExtendedFloatingActionButton(this).apply {
             id = R.id.sms_compose_fab
@@ -1190,6 +1233,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { openNewConversation() }
         }
         return PanePage(key, content, header = pageHeader(search), footer = floatingButton(compose, ViewGroup.LayoutParams.WRAP_CONTENT),
+            stays = true,
             refresh = {
                 renderMessagesStatus()
                 renderSmsThreads()
@@ -1197,7 +1241,7 @@ class MainActivity : AppCompatActivity() {
             },
             onGone = {
                 searchEdit = null
-                smsThreadList = null
+                smsThreadRows = null
                 messagesStatusSlot = null
             },
             onScroll = { by -> if (by > 0) compose.shrink() else if (by < 0) compose.extend() })
@@ -1205,22 +1249,56 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderMessagesStatus() {
         val slot = messagesStatusSlot ?: return
+        val status = if (session == null) null else presentGateway()
+        if (status != null && status == shownMessagesStatus) return
+        shownMessagesStatus = status
         slot.removeAllViews()
-        if (session != null) slot.addView(gatewayStatusCard(compact = true))
+        if (status != null) slot.addView(gatewayStatusCard(compact = true, status))
     }
 
-    private fun renderSmsThreads() {
-        val list = smsThreadList ?: return
+    /** What the conversations are made of; equal sources give equal conversations. */
+    private data class SmsThreadSource(
+        val database: ClientDatabase,
+        val revision: Long,
+        val simIds: List<String>,
+        val simCountries: Map<String, String>,
+        val fallbackCountry: String?,
+    ) {
+        fun build(): List<SmsThread> = SmsThreadIndex.build(simIds.flatMap(database::loadMessages) + database.loadMessages(null)) { simId ->
+            SmsPeerKey.countryFor(simId, simCountries, fallbackCountry)
+        }
+    }
+
+    private fun smsThreadSource() =
+        SmsThreadSource(database, database.messagesRevision, sims.map { it.simId }, SmsPeerKey.simCountries(sims), hostCountryIso())
+
+    /** Every conversation, read again only when a message changed; searching only filters them in memory. */
+    private fun smsThreads(): List<SmsThread> {
+        val source = smsThreadSource()
+        smsThreadCache?.takeIf { it.first == source }?.let { return it.second }
+        return source.build().also { smsThreadCache = source to it }
+    }
+
+    /** Has the conversations ready before their tab is opened: reading some thousand messages takes longer than a tap should. */
+    private fun prepareSmsThreads() {
+        if (session == null) return
+        val source = smsThreadSource()
+        if (smsThreadCache?.first == source) return
+        runCatching {
+            threadsExecutor.execute {
+                val threads = runCatching(source::build).getOrNull() ?: return@execute
+                mainHandler.post { if (!isDestroyed && source == smsThreadSource()) smsThreadCache = source to threads }
+            }
+        }
+    }
+
+    private fun renderSmsThreads(whole: Boolean = false) {
+        val list = smsThreadRows ?: return
         if (session == null) {
-            list.removeAllViews()
-            shownThreads = null
-            list.addView(pairingPrompt("完成配对后可在这里收发短信。"))
+            list.show(listOf(RowList.Row("unpaired") { pairingPrompt("完成配对后可在这里收发短信。") }))
             return
         }
-        val allThreads = smsThreadCache ?: SmsThreadIndex.build(
-            sims.flatMap { line -> database.loadMessages(line.simId) } + database.loadMessages(null),
-            smsCountryLookup()
-        ).also { smsThreadCache = it }
+        val allThreads = smsThreads()
         val query = searchQuery.trim()
         val threads = if (query.isEmpty()) allThreads else SmsThreadIndex.filter(allThreads, query).toSet().let { found ->
             allThreads.filter { thread -> thread in found || contactName(thread.peer)?.let { ContactDirectory.nameMatches(it, query) } == true }
@@ -1228,26 +1306,27 @@ class MainActivity : AppCompatActivity() {
         val open = (navigation.destination as? HostDestination.Conversation)?.takeIf { twoPanes }
         val openKey = open?.let { SmsThreadIndex.key(it.peer, smsCountryLookup()(it.simId)) }
         val visible = threads.take(smsThreadVisibleCount)
-        val rows = visible.map { thread ->
-            listOf(thread.simId, thread.key, thread.latest, contactName(thread.peer), simBadgeLabel(thread.simId),
-                open != null && thread.simId == open.simId && thread.key == openKey)
-        }
-        val shown = listOf(rows, threads.size, java.time.LocalDate.now())
-        if (shown == shownThreads) return
-        shownThreads = shown
-        list.removeAllViews()
+        val today = java.time.LocalDate.now()
+        val rows = ArrayList<RowList.Row>()
         if (threads.isEmpty()) {
-            list.addView(emptyState(if (query.isEmpty()) "暂无短信对话" else "没有匹配的短信", R.drawable.host_nav_sms))
-            return
+            val message = if (query.isEmpty()) "暂无短信对话" else "没有匹配的短信"
+            rows += RowList.Row(message) { emptyState(message, R.drawable.host_nav_sms) }
         }
         visible.forEachIndexed { index, thread ->
-            list.addView(smsThreadRow(thread, HostUi.position(index, visible.size), selected = rows[index].last() == true))
+            val position = HostUi.position(index, visible.size)
+            val selected = open != null && thread.simId == open.simId && thread.key == openKey
+            rows += RowList.Row(listOf(thread.simId, thread.key, thread.peer, thread.latest, contactName(thread.peer),
+                simBadgeLabel(thread.simId), position, selected, today)) { smsThreadRow(thread, position, selected) }
         }
         if (threads.size > visible.size) {
-            val more = smallButton("更多会话")
-            more.setOnClickListener { smsThreadVisibleCount += 100; renderSmsThreads() }
-            list.addView(more, fullWidthParams(top = 12))
+            rows += RowList.Row("更多会话") {
+                smallButton("更多会话").apply {
+                    layoutParams = fullWidthParams(top = 12)
+                    setOnClickListener { smsThreadVisibleCount += 100; renderSmsThreads() }
+                }
+            }
         }
+        list.show(rows, whole)
     }
 
     private fun smsThreadRow(thread: SmsThread, position: HostUi.Position, selected: Boolean): View {
@@ -1883,22 +1962,25 @@ class MainActivity : AppCompatActivity() {
             onClick = { showRunLog() }).apply { id = R.id.settings_run_log })
     }
 
-    /** Replaces only the visible status card, e.g. so "last seen" ages without rebuilding lists. */
+    /** Updates only the visible status card, e.g. so "last seen" ages without rebuilding lists. */
     private fun refreshGatewayStatusCard() {
-        val current = scaffold.findViewById<View>(R.id.gateway_status_card) ?: return
-        replaceInParent(current, gatewayStatusCard(compact = current.tag as? Boolean ?: true))
-    }
-
-    /** Remote old-phone status: compact strip on home tabs, full card in settings. */
-    private fun gatewayStatusCard(compact: Boolean): View {
-        val status = GatewayStatusPresenter.present(gateway, sims, System.currentTimeMillis(), server = serverLink)
-        return GatewayStatusView(this, status, compact,
-            onClick = if (compact) ({ navigate(navigation.selectTab(HostTab.SETTINGS)) }) else null).apply {
-            id = R.id.gateway_status_card
-            tag = compact
-            layoutParams = fullWidthParams(bottom = 12)
+        when (navigation.tab) {
+            HostTab.PHONE -> renderPhoneStatus()
+            HostTab.MESSAGES -> renderMessagesStatus()
+            HostTab.SETTINGS -> scaffold.list.page?.content?.findViewById<View>(R.id.gateway_status_card)
+                ?.let { replaceInParent(it, gatewayStatusCard(compact = false)) }
         }
     }
+
+    private fun presentGateway() = GatewayStatusPresenter.present(gateway, sims, System.currentTimeMillis(), server = serverLink)
+
+    /** Remote old-phone status: compact strip on home tabs, full card in settings. */
+    private fun gatewayStatusCard(compact: Boolean, status: GatewayStatusPresenter.GatewayStatus = presentGateway()): View =
+        GatewayStatusView(this, status, compact,
+            onClick = if (compact) ({ navigate(navigation.selectTab(HostTab.SETTINGS)) }) else null).apply {
+            id = R.id.gateway_status_card
+            layoutParams = fullWidthParams(bottom = 12)
+        }
 
     /** Empty-state card pointing an unpaired phone at Settings. */
     private fun pairingPrompt(message: String): View = LinearLayout(this).apply {

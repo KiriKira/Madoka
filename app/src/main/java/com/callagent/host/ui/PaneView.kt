@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 
@@ -19,6 +20,8 @@ class PanePage(
     val footerYieldsToKeyboard: Boolean = false,
     /** Opens at its end and stays there as it grows, like a conversation. */
     val startAtEnd: Boolean = false,
+    /** Stays in the window, out of sight, while another page shows, so coming back to it takes no time. */
+    val stays: Boolean = false,
     /** Brings the page up to date in place; false when it has to be rebuilt. */
     val refresh: () -> Boolean = { false },
     /** The page is about to go: let go of its views. */
@@ -34,6 +37,9 @@ class PanePage(
  */
 @SuppressLint("ViewConstructor")
 class PaneView(context: Context, scrollId: Int, private val maxContentWidth: Int) : ViewGroup(context) {
+    /** Holds the page shown and, hidden, those that stay. */
+    private val stage = FrameLayout(context)
+    private val hidden = HashMap<String, PanePage>()
     val scroll = ScrollView(context).apply {
         id = scrollId
         isFillViewport = true
@@ -67,42 +73,65 @@ class PaneView(context: Context, scrollId: Int, private val maxContentWidth: Int
     private var inLayout = false
 
     init {
+        scroll.addView(stage, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scroll)
         scroll.setOnScrollChangeListener { _, _, y, _, oldY ->
             if (inLayout) return@setOnScrollChangeListener
-            val range = (scroll.getChildAt(0)?.height ?: 0) - (scroll.height - scroll.paddingTop - scroll.paddingBottom)
+            val range = stage.height - (scroll.height - scroll.paddingTop - scroll.paddingBottom)
             atEnd = range - y <= gap * 2
             page?.onScroll?.invoke(y - oldY)
         }
     }
 
-    /** Shows [next] at [position], or at its beginning (or end, if that is where it starts). */
+    /** The page [key] left hidden here, if it is one that [stays][PanePage.stays]. */
+    fun hidden(key: String): PanePage? = hidden[key]
+
+    /** Makes room for another page: this one is hidden if it stays, and otherwise, or [forGood], let go of. */
+    fun putAway(forGood: Boolean) {
+        val last = page ?: return
+        page = null
+        if (last.stays && !forGood) {
+            hidden[last.key] = last
+            last.views().forEach { it.visibility = GONE }
+        } else remove(last)
+    }
+
+    /** Lets go of the hidden pages whose key is [unwanted]. */
+    fun drop(unwanted: (key: String) -> Boolean) {
+        hidden.keys.filter(unwanted).forEach { key -> hidden.remove(key)?.let(::remove) }
+    }
+
+    private fun remove(gone: PanePage) {
+        stage.removeView(gone.content)
+        // The bar or the dial pad may be on another page already.
+        listOfNotNull(gone.header, gone.footer).filter { it.parent === this }.forEach(::removeView)
+        gone.onGone()
+    }
+
+    private fun PanePage.views() = listOfNotNull(content, header, footer)
+
+    /** Shows [next], new or [hidden], at [position], or at its beginning (or end, if that is where it starts). */
     fun show(next: PanePage, position: Int?, enter: Motion.Enter?) {
-        val previous = page
-        if (previous != null) {
-            scroll.removeAllViews()
-            // The bar or the dial pad may be the same view again.
-            previous.header?.takeIf { it.parent === this }?.let(::removeView)
-            previous.footer?.takeIf { it.parent === this }?.let(::removeView)
-        }
         page = next
-        scroll.addView(next.content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        next.header?.let { detach(it); addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
-        next.footer?.let {
-            detach(it)
-            it.visibility = if (next.footerYieldsToKeyboard && keyboardVisible) GONE else VISIBLE
-            addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        if (hidden.remove(next.key) == null) {
+            // As high as the pane at least, for a page that centers what it says.
+            stage.addView(next.content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            listOfNotNull(next.header, next.footer).forEach {
+                (it.parent as? ViewGroup)?.removeView(it)
+                addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            }
         }
+        next.views().forEach { it.visibility = VISIBLE }
+        if (next.footerYieldsToKeyboard && keyboardVisible) next.footer?.visibility = GONE
         atEnd = next.startAtEnd && (position == null || position == END)
         pending = if (atEnd) null else position?.coerceAtLeast(0) ?: 0
         if (enter != null) {
             Motion.enter(scroll, enter)
-            next.header?.let { Motion.enter(it, Motion.Enter.FADE) }
+            // Tabs have their search bar in the same place: only what is under it changes.
+            if (enter != Motion.Enter.FADE) next.header?.let { Motion.enter(it, Motion.Enter.FADE) }
             if (next.footerYieldsToKeyboard) next.footer?.let(Motion::rise)
         }
     }
-
-    private fun detach(view: View) { (view.parent as? ViewGroup)?.removeView(view) }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
@@ -133,7 +162,7 @@ class PaneView(context: Context, scrollId: Int, private val maxContentWidth: Int
         scroll.layout(0, scrollTop, width, height)
         val target = pending
         if (page?.startAtEnd == true && atEnd) {
-            scroll.scrollTo(0, scroll.getChildAt(0)?.height ?: 0)
+            scroll.scrollTo(0, stage.height)
         } else if (target != null) {
             scroll.scrollTo(0, target)
             // Rows may still be on their way; keep asking until the page is long enough, or the user scrolls.

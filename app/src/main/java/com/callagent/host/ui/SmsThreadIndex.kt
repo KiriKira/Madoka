@@ -2,6 +2,7 @@ package com.callagent.host.ui
 
 import com.callagent.host.data.SmsRecord
 import java.time.Instant
+import java.util.IdentityHashMap
 
 /**
  * One conversation on the messages tab: a peer reached through one gateway SIM.
@@ -29,15 +30,17 @@ object SmsThreadIndex {
         SmsPeerKey.key(peer, countryIso).ifBlank { UNKNOWN_PEER }
 
     fun build(records: List<SmsRecord>, countryFor: (String?) -> String? = { null }): List<SmsThread> {
-        // Few distinct peers recur across many messages; parse each one once.
+        // Few distinct peers recur across many messages; parse each one once, and each time once.
         val keys = HashMap<Pair<String?, String>, String>()
+        val times = IdentityHashMap<SmsRecord, Long>(records.size)
+        records.forEach { times[it] = timestampMillis(it.createdAt) }
         return records
             .groupBy { record -> record.simId to keys.getOrPut(record.simId to record.peerAddress()) { key(record, countryFor) } }
             .map { (key, messages) ->
-                val sorted = messages.sortedByDescending { timestampMillis(it.createdAt) }
+                val sorted = messages.sortedByDescending(times::getValue)
                 SmsThread(key.first, key.second, SmsPeerKey.display(key.second, countryFor(key.first)), sorted.first(), sorted)
             }
-            .sortedByDescending { timestampMillis(it.latest.createdAt) }
+            .sortedByDescending { times.getValue(it.latest) }
     }
 
     fun filter(threads: List<SmsThread>, query: String): List<SmsThread> {

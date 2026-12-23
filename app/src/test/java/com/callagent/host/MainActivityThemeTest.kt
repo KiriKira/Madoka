@@ -277,10 +277,10 @@ class MainActivityThemeTest {
             receptionPrefs.edit().putString(session.sessionInstanceId, confirmed.encode()).commit()
             selectTab(activityController.get(), R.id.tab_settings)
             selectTab(activityController.get(), R.id.tab_phone)
-            assertReceptionStatus(activityController.get(), "接收设置已同步到 1 个节点。")
+            assertReceptionStatus(activityController.get(), null)
 
             activityController.recreate()
-            assertReceptionStatus(activityController.get(), "接收设置已同步到 1 个节点。")
+            assertReceptionStatus(activityController.get(), null)
 
             application.getSharedPreferences("host-reception-v2", 0).edit()
                 .putString(session.sessionInstanceId, confirmed.copy(incoming = !choice.incoming).encode()).commit()
@@ -294,7 +294,7 @@ class MainActivityThemeTest {
             application.getSharedPreferences("host-reception-v2", 0).edit()
                 .putString(session.sessionInstanceId, ReceptionConfig(2, currentChoice.incoming, currentChoice.sms, 2).encode()).commit()
             selectTab(activityController.get(), R.id.tab_phone)
-            assertReceptionStatus(activityController.get(), "接收设置已同步到 1 个节点。")
+            assertReceptionStatus(activityController.get(), null)
 
             ReceptionV2.resetForTest(application)
             selectTab(activityController.get(), R.id.tab_messages)

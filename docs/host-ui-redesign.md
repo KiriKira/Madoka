@@ -37,6 +37,8 @@ The screens follow the Google Phone and Google Messages apps (Material 3 Express
 
 `Motion` holds the few animations: pages slide in the direction one goes (deeper or back) and fade between tabs, the dial pad springs to its resting place, keys give under the finger, a new message rises into the conversation, controls that appear during a call rise into place, and a soft beat behind the picture means a phone is ringing. The keyboard moves the page along with it. Nothing moves when animations are turned off in the system settings.
 
+Switching tabs does no work that can be done before or after the tap. The lists of the phone and messages tabs, and the contacts beside the calls on an unfolded phone, stay in the window while another tab shows (`PanePage.stays`), so a tab comes back as it was left. `RowList` keeps the view of every row that did not change; a list opened for the first time shows a screenful and gets the rest a few rows a frame. The conversations are read again only after a message changed (`ClientDatabase.messagesRevision`), on a background thread ahead of the tap. The search bar does not move between tabs; the list under it fades in within 160 ms. Call history shows 100 calls at a time, like the conversations.
+
 A sync or a call update changes a page in place. The field being typed in, the reading position and the button under the finger are never replaced.
 
 Buttons that became icons keep their former label as the accessibility description (返回, 发送, 挂断, 接听, 拒接, 键盘), so the smoke anchors still find them by text.
