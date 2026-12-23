@@ -24,6 +24,7 @@ import com.callagent.host.data.SessionNeedsPairing
 import com.callagent.host.data.SessionStore
 import com.callagent.host.data.SimLine
 import com.callagent.host.data.sameSessionInstance
+import com.callagent.host.data.unanswered
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -694,7 +695,9 @@ class HostCallService : android.app.Service() {
         // The engine is already terminal: release Telecom, audio and the call foreground service first.
         // The optional server reason can arrive afterward and is fenced to this ended call ID.
         val session = runCatching { requireClientSession() }.getOrNull() ?: return
-        val notice = runCatching { apiForCurrentSession().getCall(callId) }.getOrNull()
+        val record = runCatching { apiForCurrentSession().getCall(callId) }.getOrNull()
+        if (missed(before, record)) CallNotificationManager.showMissed(this, before)
+        val notice = record
             ?.takeIf { it.callId == callId && it.clientId == session.deviceId && it.state == "ended" }
             ?.localTerminalNotice()
             ?: return
@@ -781,6 +784,7 @@ class HostCallService : android.app.Service() {
                 Log.i(TAG, "Incoming call was not answered in time"); com.callagent.host.data.HostRunLog.add("CALL", "Incoming call was not answered in time")
                 if (engineCallId != null) runCatching { callEngine?.reject(engineCallId, CallRejection.EXPIRED) }
                 finishCall(call.callId, failed = false, statusText = "来电已超时。")
+                if (missed(current, record = null)) CallNotificationManager.showMissed(this, current)
             }
         }
         inboundExpiryCallbacks[call.callId] = timeout
@@ -1350,6 +1354,16 @@ class HostCallService : android.app.Service() {
             ) -> "未接通：对方未接听或占线，或网关未能拨出（网关手机可能正有来电或通话）。详情可在设置的运行日志中查看。"
             else -> null
         }
+        /**
+         * Whether [before], the call as it was just before it ended, rang here
+         * for nothing. [record] is the server's word on it; without one, what
+         * this phone saw decides. A call still ringing on other phones (this
+         * one stopped receiving) is not missed yet.
+         */
+        internal fun missed(before: CallSession, record: RemoteCall?): Boolean =
+            before.direction == CallDirection.INCOMING && before.phase == CallPhase.INCOMING_RINGING &&
+                (record == null || record.unanswered)
+
         /**
          * Call control may stop until the next invitation only while it is
          * listening with no call work of any kind, and only where a node that

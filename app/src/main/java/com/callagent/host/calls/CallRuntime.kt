@@ -483,6 +483,7 @@ object CallRuntime {
     internal fun notifyChanged(callId: String?) {
         val host = service?.applicationContext ?: appContext ?: return
         IncomingRinger.sync(host, coordinator.current)
+        IncomingScreenWake.sync(coordinator.current)
         ProximityScreenLock.sync(host, coordinator.current)
         host.sendBroadcast(
             Intent(ACTION_STATE_CHANGED)

@@ -9,7 +9,10 @@ import android.content.pm.PackageManager
 import android.telephony.PhoneNumberUtils
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
@@ -21,12 +24,24 @@ import com.callagent.host.contacts.HostContactsRepository
 import com.callagent.host.ui.CallScreenView
 import com.callagent.host.ui.foldGeometry
 
-/** Controls observe the process-wide owner; folding or returning never ends a call. */
+/**
+ * Controls observe the process-wide owner; folding or returning never ends a call.
+ *
+ * Once the call is over, whoever ended it, the result stays long enough to be
+ * read and Madoka then goes to the background, back to what was there before
+ * the call. Only a failed call waits for the user, who may want to try again.
+ */
 class CallActionActivity : AppCompatActivity() {
     private var callId: String? = null
     private var pendingNumber: String? = null
     private var pendingSim: String? = null
-    private var receiverRegistered = false
+    private var started = false
+    /** This screen comes back from behind something, or from a process that no longer has its call. */
+    private var returning = false
+    /** What the closing screen says while it counts down; null while nothing is counting. */
+    private var closingWith: String? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val leaveTask = Runnable { leave() }
     private var keypadVisible = false
     private var dtmfDigits = ""
     private var contactName: String? = null
@@ -38,7 +53,11 @@ class CallActionActivity : AppCompatActivity() {
     }
     private val updateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.getStringExtra(CallRuntime.EXTRA_CHANGED_CALL_ID) == callId || intent?.getStringExtra("call_id")==callId || callId == "pending") render()
+            if (intent?.getStringExtra(CallRuntime.EXTRA_CHANGED_CALL_ID) != callId && intent?.getStringExtra("call_id") != callId && callId != "pending") return
+            render()
+            // Ended out of sight (hung up from the notification, screen off): nothing to read, and
+            // the next time Madoka is opened it must not show a call that is long over.
+            if (!started && isOver(visibleCall())) leave()
         }
     }
 
@@ -54,6 +73,12 @@ class CallActionActivity : AppCompatActivity() {
         /** Somewhere a phone is ringing, or about to. */
         private val WAITING_PHASES = setOf(CallPhase.INCOMING_RINGING, CallPhase.AUTHORIZING_OUTBOUND, CallPhase.REGISTERING,
             CallPhase.DIALING, CallPhase.OUTBOUND_RINGING)
+
+        /** Over for good, with nothing for the user to do. A call that is gone from memory ended too. */
+        internal fun isOver(call: CallSession?): Boolean = call == null || call.phase == CallPhase.ENDED
+
+        /** How long the ended call stays: a glance for the plain result, longer the more there is to read. */
+        internal fun lingerMillis(notice: String): Long = (1_200L + 80L * notice.length).coerceAtMost(6_000L)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,8 +92,11 @@ class CallActionActivity : AppCompatActivity() {
         pendingNumber = savedInstanceState?.getString("pendingNumber") ?: intent.getStringExtra(EXTRA_PENDING_NUMBER)
         pendingSim = savedInstanceState?.getString("pendingSim") ?: intent.getStringExtra(EXTRA_PENDING_SIM)
         rememberPendingCall()
+        returning = savedInstanceState != null && visibleCall() == null
         screen = buildScreen()
         setContentView(screen)
+        // For as long as the screen exists: a call can also end while something else is in front.
+        ContextCompat.registerReceiver(this, updateReceiver, IntentFilter(CallRuntime.ACTION_STATE_CHANGED).apply{addAction(com.callagent.rtcmedia.RelayStatus.ACTION)}, ContextCompat.RECEIVER_NOT_EXPORTED)
         if (savedInstanceState == null) answerIfRequested(intent)
         render()
     }
@@ -118,6 +146,7 @@ class CallActionActivity : AppCompatActivity() {
             queriedNumber = null
         }
         callId = nextId
+        returning = false
         pendingSim = pendingSim ?: intent.getStringExtra(EXTRA_PENDING_SIM)
         pendingNumber = pendingNumber ?: intent.getStringExtra(EXTRA_PENDING_NUMBER)
         rememberPendingCall()
@@ -128,28 +157,56 @@ class CallActionActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         tracker.addWindowLayoutInfoListener(this, ContextCompat.getMainExecutor(this), foldListener)
+        started = true
+        // The user opened Madoka and this old call was still on top: step aside, not out of the app.
+        if (returning && isOver(visibleCall())) finish() else planToLeave()
+        returning = false
     }
 
     override fun onStop() {
         tracker.removeWindowLayoutInfoListener(foldListener)
+        started = false
+        if (!isChangingConfigurations) {
+            returning = true
+            if (closingWith != null) leave()
+        }
         super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
-        if (!receiverRegistered) {
-            ContextCompat.registerReceiver(this, updateReceiver, IntentFilter(CallRuntime.ACTION_STATE_CHANGED).apply{addAction(com.callagent.rtcmedia.RelayStatus.ACTION)}, ContextCompat.RECEIVER_NOT_EXPORTED)
-            receiverRegistered = true
-        }
         render()
     }
 
-    override fun onPause() {
-        if (receiverRegistered) {
-            runCatching { unregisterReceiver(updateReceiver) }
-            receiverRegistered = false
-        }
-        super.onPause()
+    override fun onDestroy() {
+        handler.removeCallbacks(leaveTask)
+        runCatching { unregisterReceiver(updateReceiver) }
+        super.onDestroy()
+    }
+
+    /** Counts down to [leave] once the call on the screen is over; news about how it ended gets its own time. */
+    private fun planToLeave() {
+        if (!started || isFinishing) return
+        val call = visibleCall()
+        val closing = if (isOver(call)) call?.endNotice.orEmpty() else null
+        if (closing == closingWith) return
+        closingWith = closing
+        handler.removeCallbacks(leaveTask)
+        if (closing == null) return
+        val linger = lingerMillis(closing)
+        val readable = if (Build.VERSION.SDK_INT < 29) linger else getSystemService(AccessibilityManager::class.java)
+            ?.getRecommendedTimeoutMillis(linger.toInt(), AccessibilityManager.FLAG_CONTENT_TEXT)?.toLong() ?: linger
+        handler.postDelayed(leaveTask, readable)
+    }
+
+    /** Off the screen, and Madoka with it: whatever was there before the call comes back. */
+    private fun leave() {
+        handler.removeCallbacks(leaveTask)
+        closingWith = null
+        if (isFinishing) return
+        // Unless the user is on another Madoka page by now; only this screen goes then.
+        if (!CallRuntime.isAppVisible) moveTaskToBack(true)
+        finish()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -206,12 +263,17 @@ class CallActionActivity : AppCompatActivity() {
             keypad = keypadVisible,
             digits = dtmfDigits,
         ))
+        // A finished call must not keep a phone on the table lit.
+        val live = !isOver(call) && call?.phase != CallPhase.FAILED
+        if (live) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        planToLeave()
     }
 
     /** What the buttons do. Each acts on the call on the screen at the moment of the tap. */
     private fun buildScreen(): CallScreenView = CallScreenView(this).apply {
         onBack = { finish() }
-        onClose = { finish() }
+        onClose = { if (isOver(visibleCall())) leave() else finish() }
         onAnswer = { visibleCall()?.let { answer(it.callId) } }
         onDecline = { visibleCall()?.let { CallRuntime.rejectFromUi(this@CallActionActivity, it.callId) } }
         onHangUp = { visibleCall()?.let { CallRuntime.hangupFromUi(this@CallActionActivity, it.callId) } }
@@ -267,6 +329,5 @@ class CallActionActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 }

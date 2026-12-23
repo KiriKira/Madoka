@@ -50,6 +50,7 @@ class CallForegroundService : Service() {
                 startForeground(CallNotificationManager.NOTIFICATION_ID, notification)
             }
             inForeground = true
+            if (call.phase == CallPhase.INCOMING_RINGING) IncomingScreenWake.onRinging(this, call.callId)
             CallRuntime.onForegroundReady(call.callId, withMicrophone)
         } catch (failure: RuntimeException) {
             // SecurityException included: Android refused this foreground type now.

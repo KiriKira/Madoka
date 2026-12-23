@@ -9,6 +9,7 @@ import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person as CompatPerson
+import com.callagent.host.MainActivity
 import com.callagent.host.R
 import com.callagent.host.contacts.HostContactsRepository
 import com.callagent.host.notify.HostNotificationChannels
@@ -21,6 +22,8 @@ import com.callagent.host.notify.HostNotificationChannels
  */
 internal object CallNotificationManager {
     const val NOTIFICATION_ID = 7401
+    /** 7402 is the call service's placeholder. */
+    const val MISSED_NOTIFICATION_ID = 7403
 
     fun prepare(context: Context) {
         HostNotificationChannels.ensure(context)
@@ -113,6 +116,42 @@ internal object CallNotificationManager {
 
     fun cancel(context: Context) {
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
+    }
+
+    /**
+     * What a call nobody took leaves behind: the call screen closes by itself,
+     * so without this a phone left on the table would show no trace of it.
+     */
+    fun showMissed(context: Context, call: CallSession) {
+        prepare(context)
+        val caller = caller(context, call)
+        val open = PendingIntent.getActivity(
+            context,
+            MISSED_NOTIFICATION_ID,
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val publicVersion = NotificationCompat.Builder(context, HostNotificationChannels.MISSED_CALLS)
+            .setSmallIcon(R.drawable.ic_call_missed)
+            .setContentTitle("未接来电")
+            .build()
+        val notification = NotificationCompat.Builder(context, HostNotificationChannels.MISSED_CALLS)
+            .setSmallIcon(R.drawable.ic_call_missed)
+            .setContentTitle(caller.title)
+            .setContentText(listOfNotNull("未接来电", caller.name?.let { caller.number }, SimLabels.describe(context, call.simId))
+                .joinToString(" · "))
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        // One per call, so a second missed call does not hide the first.
+        runCatching {
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .notify(call.callId, MISSED_NOTIFICATION_ID, notification)
+        }
     }
 
     private data class Caller(val name: String?, val number: String?) {
