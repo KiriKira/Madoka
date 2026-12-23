@@ -84,7 +84,7 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         addView(halo, FrameLayout.LayoutParams(dp(AVATAR_DP), dp(AVATAR_DP), Gravity.CENTER))
     }
     private var pulse: ValueAnimator? = null
-    private val name = label(34f, MaterialR.attr.colorOnSurface).apply {
+    private val name = label(NAME_SP, MaterialR.attr.colorOnSurface).apply {
         maxLines = 2
         ellipsize = android.text.TextUtils.TruncateAt.END
         ViewCompat.setAccessibilityHeading(this, true)
@@ -197,6 +197,9 @@ class CallScreenView(context: Context) : ViewGroup(context) {
     private var barLeft = 0
     private var barTop = 0
     private var placed = false
+    /** False while the phone is at the ear with its screen off, too: nothing has to move then. */
+    private var onScreen = false
+    private var overflowing = false
     private var tight = false
 
     private val tick = object : Runnable {
@@ -205,6 +208,7 @@ class CallScreenView(context: Context) : ViewGroup(context) {
             if (state?.buttons != Buttons.TALK) return
             val elapsed = (System.nanoTime() - since) / 1_000_000L
             timer.text = elapsed(elapsed)
+            if (!onScreen) return
             // On the second, not one second after whenever this ran.
             postDelayed(this, 1000L - Math.floorMod(elapsed, 1000L))
         }
@@ -258,7 +262,8 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         present(hangUp, next.buttons == Buttons.TALK || next.buttons == Buttons.HANG_UP, animate, 24f)
         present(close, next.buttons == Buttons.CLOSE, animate, 24f)
         val counting = next.buttons == Buttons.TALK && next.activeSinceNanos != null
-        if (counting) timer.visibility = VISIBLE else if (before == null) timer.visibility = GONE
+        // A second call reuses this screen; the first one's time must not stand beside it.
+        if (counting) timer.visibility = VISIBLE else if (before == null || next.activeSinceNanos == null) { timer.visibility = GONE; timer.text = "" }
         removeCallbacks(tick)
         if (counting) tick.run()
         setPulsing(next.waiting)
@@ -278,7 +283,7 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         pulse?.cancel()
         pulse = null
         halo.alpha = 0f
-        if (!on || !Motion.enabled || !isAttachedToWindow) return
+        if (!on || !Motion.enabled || !onScreen) return
         pulse = ObjectAnimator.ofPropertyValuesHolder(halo,
             PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.45f), PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.45f),
             PropertyValuesHolder.ofFloat(View.ALPHA, 0.28f, 0f)).apply {
@@ -289,17 +294,22 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         }
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        state?.let { setPulsing(it.waiting) }
-        removeCallbacks(tick)
-        tick.run()
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        setOnScreen(visibility == VISIBLE)
     }
 
     override fun onDetachedFromWindow() {
-        setPulsing(false)
-        removeCallbacks(tick)
+        setOnScreen(false)
         super.onDetachedFromWindow()
+    }
+
+    private fun setOnScreen(on: Boolean) {
+        if (on == onScreen) return
+        onScreen = on
+        setPulsing(on && state?.waiting == true)
+        removeCallbacks(tick)
+        if (on) tick.run()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -343,20 +353,27 @@ class CallScreenView(context: Context) : ViewGroup(context) {
                 callerArea.set(left, top + dp(BAR_DP), right, bottom)
             }
         }
-        // The picture gives its place to the keypad where both would not fit.
         val stacked = !sideBySide && !tabletop
-        val cramped = callerArea.height() < dp(260)
-        avatar.visibility = if (typing && stacked || cramped) GONE else VISIBLE
-        name.textSize = if (avatar.visibility == GONE) 26f else 34f
         val room = controlsArea.height() - if (stacked) dp(CALLER_COMPACT_DP) else 0
         setTight(typing && room < dp(CONTROLS_REST_DP + 4 * MIN_KEY_DP))
         fitKeys(room)
-        controlsScroll.measure(exactly(controlsArea.width()), atMost(controlsArea.height()))
+        // Buttons that need more than that may take some of the caller's place, but the name stays.
+        val nameLine = if (stacked) dp(NAME_REST_DP) + smallNameLine() else 0
+        controlsScroll.measure(exactly(controlsArea.width()), atMost(controlsArea.height() - nameLine))
         if (stacked) callerArea.bottom = controlsArea.bottom - controlsScroll.measuredHeight
+        // The picture is shown where the name and the state still fit under it, above whatever the buttons take.
+        val pictured = !(typing && stacked) && callerArea.height() >= dp(PICTURED_CALLER_DP)
+        avatar.visibility = if (pictured) VISIBLE else GONE
+        name.textSize = if (pictured) NAME_SP else SMALL_NAME_SP
         callerScroll.measure(exactly(callerArea.width()), exactly(callerArea.height()))
         barLeft = left
         barTop = top
         bar.measure(exactly(right - left), exactly(dp(BAR_DP)))
+    }
+
+    private fun smallNameLine(): Int = android.text.TextPaint(name.paint).run {
+        textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, SMALL_NAME_SP, resources.displayMetrics)
+        getFontMetricsInt(null)
     }
 
     /** On a window too low for the keypad and everything under it, all of it moves closer: hanging up must stay in reach. */
@@ -387,6 +404,10 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         val before = avatarTop()
         callerScroll.layout(callerArea.left, callerArea.top, callerArea.right, callerArea.bottom)
         controlsScroll.layout(controlsArea.left, controlsArea.bottom - controlsScroll.measuredHeight, controlsArea.right, controlsArea.bottom)
+        // Where they do not all fit, the last one shows first: that is hanging up.
+        val overflows = controls.measuredHeight > controlsScroll.measuredHeight
+        if (overflows && !overflowing) controlsScroll.scrollTo(0, controls.measuredHeight)
+        overflowing = overflows
         // Make room gently when the buttons below grow or shrink.
         val moved = before - avatarTop()
         if (placed && !changed && moved != 0 && Motion.enabled) {
@@ -510,6 +531,12 @@ class CallScreenView(context: Context) : ViewGroup(context) {
         private const val CONTROLS_REST_DP = 280
         /** Name and state above an open keypad. */
         private const val CALLER_COMPACT_DP = 104
+        /** Picture, name, number and state. */
+        private const val PICTURED_CALLER_DP = 260
+        private const val NAME_SP = 34f
+        private const val SMALL_NAME_SP = 26f
+        /** The space around the name, where only it can stay above the buttons. */
+        private const val NAME_REST_DP = 16
         private const val WIDE_DP = 720
         private const val SHORT_DP = 480
         private const val ANSWER_GREEN = 0xFF188038.toInt()

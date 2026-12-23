@@ -12,6 +12,8 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.ImageView
 import android.widget.LinearLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.callagent.host.R
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
@@ -72,6 +74,11 @@ class SearchBarView(
             }
             override fun afterTextChanged(s: Editable?) = Unit
         })
+        // Results already follow every letter; the key only has to uncover them.
+        input.setOnEditorActionListener { view, action, _ ->
+            if (action == EditorInfo.IME_ACTION_SEARCH) ViewCompat.getWindowInsetsController(view)?.hide(WindowInsetsCompat.Type.ime())
+            action == EditorInfo.IME_ACTION_SEARCH
+        }
     }
 
     private fun icon(drawable: Int, description: String) =

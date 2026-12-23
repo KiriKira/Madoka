@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.GridLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.callagent.host.R
@@ -197,7 +198,13 @@ class DialPadView(context: Context, val floating: Boolean) : LinearLayout(contex
             LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                addView(simSelector, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                // Two SIMs with long names, or a large font, need more than the pad's width.
+                addView(HorizontalScrollView(context).apply {
+                    isHorizontalScrollBarEnabled = false
+                    isHorizontalFadingEdgeEnabled = true
+                    setFadingEdgeLength(dp(16))
+                    addView(simSelector)
+                }, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(callButton, LayoutParams(dp(84), dp(48)).apply { marginStart = dp(8) })
             }
         } else {

@@ -29,8 +29,12 @@ enum class WindowRoom {
         private const val MEDIUM_FROM_DP = 600
         /** Below this a rail and two panes leave each side narrower than a small phone. */
         private const val EXPANDED_FROM_DP = 720
-        /** A phone on its side is wide too, but too low for two columns and a dial pad. */
-        private const val EXPANDED_HEIGHT_DP = 440
+        /**
+         * A phone on its side is wide too, but too low for two columns and a
+         * dial pad under their search bars: 504 for those, the rest for the
+         * system bars. One page has the room to put the pad beside itself.
+         */
+        private const val EXPANDED_HEIGHT_DP = 560
 
         fun of(widthDp: Int, heightDp: Int): WindowRoom = when {
             widthDp >= EXPANDED_FROM_DP && heightDp >= EXPANDED_HEIGHT_DP -> EXPANDED

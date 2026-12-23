@@ -1,5 +1,7 @@
 package com.callagent.host.ui
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
@@ -56,6 +58,10 @@ class FloatingPadLayer(context: Context, private val pad: DialPadView) : FrameLa
     private var dragging = false
     /** On its way to [placement]; a layout pass must not cut that short. */
     private var settling = false
+    /** Told of a cancelled movement as well as a finished one. */
+    private val settled = object : AnimatorListenerAdapter() {
+        override fun onAnimationEnd(animation: Animator) { settling = false }
+    }
     private var downX = 0f
     private var downY = 0f
     private var startX = 0f
@@ -114,12 +120,12 @@ class FloatingPadLayer(context: Context, private val pad: DialPadView) : FrameLa
         } else {
             // Both grow out of, and shrink into, the corner the pad rests in.
             listOf(leaving, arriving).forEach { view ->
-                view.animate().cancel()
+                halt(view)
                 view.pivotX = if (placement.side == DialPadPlacement.Side.LEFT) 0f else view.width.toFloat()
                 view.pivotY = view.height * placement.vertical
             }
             leaving.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(120L).setInterpolator(Motion.LEAVE)
-                .withEndAction { applyVisibility() }.start()
+                .withEndAction { leaving.visibility = View.INVISIBLE; unscaled(leaving) }.start()
             arriving.visibility = View.VISIBLE
             arriving.alpha = 0f
             arriving.scaleX = 0.6f
@@ -132,13 +138,32 @@ class FloatingPadLayer(context: Context, private val pad: DialPadView) : FrameLa
 
     private fun applyVisibility() {
         listOf(pad to (!keyboardVisible && !placement.collapsed), opener to (!keyboardVisible && placement.collapsed)).forEach { (view, shown) ->
-            view.animate().setStartDelay(0L)
-            view.alpha = 1f
-            view.scaleX = 1f
-            view.scaleY = 1f
+            halt(view)
+            unscaled(view)
             // Laid out even while hidden, so it opens at its place and not from the corner of the screen.
             view.visibility = if (shown) View.VISIBLE else View.INVISIBLE
         }
+    }
+
+    /** Stops [view] where it is and forgets what was to follow. */
+    private fun halt(view: View) {
+        view.animate().cancel()
+        view.animate().setListener(null).withEndAction(null).setStartDelay(0L)
+    }
+
+    private fun unscaled(view: View) {
+        view.alpha = 1f
+        view.scaleX = 1f
+        view.scaleY = 1f
+    }
+
+    /** Leaving the window drops the finger and stops every movement; coming back starts at rest. */
+    override fun onDetachedFromWindow() {
+        dragging = false
+        velocity?.recycle()
+        velocity = null
+        applyVisibility()
+        super.onDetachedFromWindow()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -164,10 +189,13 @@ class FloatingPadLayer(context: Context, private val pad: DialPadView) : FrameLa
             val x = placement.x(area, view.width)
             val y = placement.y(area, view.height)
             if (animated && Motion.enabled && view === pad) {
+                halt(view)
                 settling = true
-                view.animate().translationX(x).translationY(y).scaleX(1f).scaleY(1f).setStartDelay(0L).setDuration(380L)
-                    .setInterpolator(Motion.SPRING).withEndAction { settling = false; place(animated = false) }.start()
+                view.animate().setListener(settled).translationX(x).translationY(y).scaleX(1f).scaleY(1f).setStartDelay(0L).setDuration(380L)
+                    .setInterpolator(Motion.SPRING).withEndAction { place(animated = false) }.start()
             } else {
+                // Let go with animations turned off: nothing else brings the pad back to its size.
+                if (animated) unscaled(view)
                 view.translationX = x
                 view.translationY = y
             }
@@ -178,12 +206,15 @@ class FloatingPadLayer(context: Context, private val pad: DialPadView) : FrameLa
         val area = inner() ?: return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                pad.animate().cancel()
-                settling = false
+                // On its way out; there is nothing left to hold.
+                if (placement.collapsed) return false
+                halt(pad)
+                unscaled(pad)
                 downX = event.rawX
                 downY = event.rawY
                 startX = pad.translationX
                 startY = pad.translationY
+                velocity?.recycle()
                 velocity = VelocityTracker.obtain()
                 track(event)
             }
@@ -195,7 +226,7 @@ class FloatingPadLayer(context: Context, private val pad: DialPadView) : FrameLa
                     dragging = true
                     parent?.requestDisallowInterceptTouchEvent(true)
                     pad.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    pad.animate().scaleX(1.02f).scaleY(1.02f).setDuration(120L).start()
+                    if (Motion.enabled) pad.animate().scaleX(1.02f).scaleY(1.02f).setDuration(120L).start()
                 }
                 if (dragging) {
                     pad.translationX = (startX + dx).coerceIn(area.left.toFloat(), maxOf(area.left, area.right - pad.width).toFloat())

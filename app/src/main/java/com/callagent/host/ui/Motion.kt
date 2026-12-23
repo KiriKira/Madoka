@@ -72,29 +72,6 @@ object Motion {
         view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(ENTER_MS).setInterpolator(ARRIVE).start()
     }
 
-    /** Shows or hides [view] with a short fade and rise; safe to repeat. */
-    fun reveal(view: View, visible: Boolean, rise: Float = 12f) {
-        val target = if (visible) View.VISIBLE else View.GONE
-        if (view.getTag(REVEAL_TAG) == visible && (visible || view.visibility == View.GONE)) return
-        view.setTag(REVEAL_TAG, visible)
-        if (!enabled || !view.isLaidOut && !visible) {
-            settle(view)
-            view.translationY = 0f
-            view.visibility = target
-            return
-        }
-        val shift = rise * view.resources.displayMetrics.density
-        view.animate().cancel()
-        if (visible) {
-            if (view.visibility != View.VISIBLE) { view.alpha = 0f; view.translationY = shift }
-            view.visibility = View.VISIBLE
-            view.animate().alpha(1f).translationY(0f).setStartDelay(0L).setDuration(240L).setInterpolator(ARRIVE).withEndAction(null).start()
-        } else {
-            view.animate().alpha(0f).translationY(shift).setStartDelay(0L).setDuration(140L).setInterpolator(LEAVE)
-                .withEndAction { view.visibility = View.GONE; view.alpha = 1f; view.translationY = 0f }.start()
-        }
-    }
-
     /** A key or button that gives a little under the finger. */
     fun press(view: View, scale: Float = 0.92f) {
         fun to(value: Float, duration: Long) = ObjectAnimator.ofPropertyValuesHolder(view,
@@ -111,6 +88,4 @@ object Motion {
         view.animate().setStartDelay(0L).withEndAction(null)
         view.alpha = 1f
     }
-
-    private val REVEAL_TAG = com.callagent.host.R.id.motion_revealed
 }

@@ -10,13 +10,13 @@ The layout follows the window, never the phone model. It is decided once per act
 |---|---|---|
 | Compact | under 600 dp wide: a phone, a foldable's cover screen | One page, bottom bar, the dial pad docked under the contacts. On a short cover screen its keys shrink so that people stay in sight above it. |
 | Medium | from 600 dp wide: an unfolded screen held upright, a cover screen on its side | One page, bottom bar, and a **floating dial pad**. In a low window the page makes room beside the pad, so it never covers the search. |
-| Expanded | from 720 dp wide and 440 dp high: an unfolded screen | Navigation rail, list and detail side by side. On the phone tab the calls, the contacts and the dial pad are on one screen. |
+| Expanded | from 720 dp wide and 560 dp high: an unfolded screen | Navigation rail, list and detail side by side. On the phone tab the calls, the contacts and the dial pad are on one screen. |
 
 The floating dial pad (`FloatingPadLayer`) is 284 dp wide, for one thumb. Drag its handle to put it at either edge and any height, or throw it to the other side; a tap on the handle or on the arrows does the same. The down arrow folds it into a round button. Side, height and folded state are remembered (`DialPadPlacement`), and the call screen keeps its buttons on the same side. Pages scroll clear of the pad.
 
 The two panes meet at the hinge, or in the middle when no hinge is reported, and keep 8 dp away from it while the screen is bent. With the phone standing half folded on a table, the pad and the call buttons go to the flat half.
 
-Folding keeps the place: a number typed beside the call list is on the dial pad after folding, an open conversation or settings page stays open, and each page returns to where it was being read.
+Folding keeps the place: a number or a search typed beside the call list is on the dial pad after folding, and back again; an open conversation or settings page stays open, and each page returns to where it was being read.
 
 ## Visual style
 

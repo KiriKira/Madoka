@@ -12,6 +12,9 @@ import com.callagent.host.contacts.ContactDirectory
 import com.callagent.host.contacts.ContactEntry
 import com.callagent.host.ui.ContactPickerView
 import com.callagent.host.ui.DialPadPlacement
+import com.callagent.host.ui.HostDestination
+import com.callagent.host.ui.HostNavigationState
+import com.callagent.host.ui.HostTab
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigation.NavigationBarView
 import org.junit.Assert.assertEquals
@@ -39,6 +42,7 @@ class MainActivityFoldTest {
         const val INNER = "w932dp-h704dp-land-xhdpi"
         const val INNER_UPRIGHT = "w704dp-h932dp-port-xhdpi"
         const val COVER_ON_ITS_SIDE = "w657dp-h416dp-land-xhdpi"
+        const val LOW_AND_WIDE = "w900dp-h480dp-land-xhdpi"
     }
 
     private val app get() = RuntimeEnvironment.getApplication()
@@ -158,6 +162,114 @@ class MainActivityFoldTest {
     }
 
     @Test
+    @Config(qualifiers = INNER)
+    fun foldingThePhoneKeepsTheSearch() = launch { controller ->
+        controller.get().view<EditText>(R.id.call_history_search).setText("zhang")
+        controller.get().view<View>(R.id.keypad_1).performClick()
+        resize(controller, COVER)
+        assertEquals("zhang", controller.get().view<EditText>(R.id.dialer_search).text.toString())
+        resize(controller, INNER)
+        assertEquals("zhang", controller.get().view<EditText>(R.id.call_history_search).text.toString())
+    }
+
+    @Test
+    @Config(qualifiers = INNER)
+    fun aTappedNumberOpensThePadEvenIfItWasFoldedAway() {
+        DialPadPlacement(collapsed = true).save(app)
+        launch(android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:10086"))) { controller ->
+            assertTrue(controller.get().view<View>(R.id.dialer_panel).isShown)
+            assertEquals("10086", controller.get().view<EditText>(R.id.dialer_destination).text.toString())
+        }
+    }
+
+    @Test
+    @Config(qualifiers = COVER)
+    fun comingBackShowsTheCallThatBeganMeanwhile() = launch { controller ->
+        controller.pause()
+        val calls = com.callagent.host.calls.CallRuntime.coordinator
+        assertTrue(calls.beginOutbound("sim-1", "+12025550108"))
+        assertTrue(calls.outboundAuthorized("fixture-return", System.currentTimeMillis() + 60_000, System.currentTimeMillis()))
+        try {
+            controller.resume()
+            idle()
+            assertTrue(texts(controller.get()).contains("返回通话"))
+            controller.pause()
+        } finally {
+            calls.failed("fixture-return", "fixture complete")
+            calls.clearTerminal("fixture-return")
+        }
+        controller.resume()
+        idle()
+        assertTrue("and no longer once it is over", !texts(controller.get()).contains("返回通话"))
+    }
+
+    @Test
+    @Config(qualifiers = INNER)
+    fun aMessageStaysOnTheScreenWithThePadAtTheTop() {
+        DialPadPlacement(vertical = 0f).save(app)
+        launch { controller ->
+            val activity = controller.get()
+            ReflectionHelpers.setField(activity, "statusMessage", "测试消息")
+            ReflectionHelpers.callInstanceMethod<Unit>(activity, "announceStatus", ReflectionHelpers.ClassParameter.from(String::class.java, "测试消息"))
+            idle()
+            val message = descendants(activity.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == "测试消息" && it.isShown }
+            val bounds = message.bounds()
+            assertTrue("${bounds.toList()}", bounds[1] >= activity.view<View>(R.id.dialer_panel).bounds()[3])
+        }
+    }
+
+    /** What is typed goes along to another line, but never into another conversation. */
+    @Test
+    @Config(qualifiers = COVER)
+    fun choosingALineCarriesTheTextOnlyWithinTheConversation() = launch { controller ->
+        val activity = controller.get()
+        ReflectionHelpers.setField(activity, "sims", listOf(sim("sim-1", 0), sim("sim-2", 1)))
+        val route = HostDestination.Conversation("sim-1", "10086", false)
+        navigate(activity, HostNavigationState(HostTab.MESSAGES, route))
+        val body = activity.view<EditText>(R.id.sms_body)
+        body.setText("first")
+        chooseLine(activity, route, 0)
+        assertSame("the same line changes nothing", body, activity.view<EditText>(R.id.sms_body))
+        body.setText("second")
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "showDashboard")
+        idle()
+        assertEquals("a sync leaves it alone", "second", activity.view<EditText>(R.id.sms_body).text.toString())
+
+        chooseLine(activity, route, 1)
+        assertEquals("second", activity.view<EditText>(R.id.sms_body).text.toString())
+        navigate(activity, HostNavigationState(HostTab.MESSAGES, HostDestination.Conversation("sim-2", "10010", false)))
+        assertEquals("", activity.view<EditText>(R.id.sms_body).text.toString())
+        navigate(activity, HostNavigationState(HostTab.MESSAGES, HostDestination.Conversation("sim-2", "10086", false)))
+        assertEquals("and is still there on coming back", "second", activity.view<EditText>(R.id.sms_body).text.toString())
+    }
+
+    /** Unfolded, the next conversation is one tap away from the one being written in. */
+    @Test
+    @Config(qualifiers = INNER)
+    fun openingAnotherConversationLeavesTheTextBehind() = launch { controller ->
+        val activity = controller.get()
+        ReflectionHelpers.setField(activity, "sims", listOf(sim("sim-1", 0), sim("sim-2", 1)))
+        navigate(activity, HostNavigationState(HostTab.MESSAGES, HostDestination.Conversation("sim-1", "10086", false)))
+        activity.view<EditText>(R.id.sms_body).setText("for 10086 only")
+        navigate(activity, HostNavigationState(HostTab.MESSAGES, HostDestination.Conversation("sim-1", "10010", false)))
+        assertEquals("", activity.view<EditText>(R.id.sms_body).text.toString())
+        navigate(activity, HostNavigationState(HostTab.MESSAGES, HostDestination.Conversation("sim-1", "10086", false)))
+        assertEquals("for 10086 only", activity.view<EditText>(R.id.sms_body).text.toString())
+    }
+
+    @Test
+    @Config(qualifiers = LOW_AND_WIDE)
+    fun onALowWideWindowThePadCoversNeitherSearchNorList() = launch { controller ->
+        val activity = controller.get()
+        activity.view<View>(R.id.dialer_open).performClick()
+        idle()
+        val search = activity.view<View>(R.id.dialer_search).bounds()
+        val page = activity.view<View>(R.id.main_content_scroll).bounds()
+        val pad = activity.view<View>(R.id.dialer_panel).bounds()
+        assertTrue("${search.toList()}, ${page.toList()} and ${pad.toList()}", search[2] <= pad[0] && page[2] <= pad[0] && page[3] > page[1])
+    }
+
+    @Test
     @Config(qualifiers = INNER_UPRIGHT)
     fun heldUprightThePadFloatsOverTheContacts() = launch { controller ->
         val activity = controller.get()
@@ -194,8 +306,26 @@ class MainActivityFoldTest {
         assertEquals("张", search.text.toString())
     }
 
-    private fun launch(block: (ActivityController<MainActivity>) -> Unit) {
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+    private fun sim(id: String, slot: Int) = com.callagent.host.data.SimLine(id, slot, "Line $slot", null, null, "active", 1L, true, null)
+
+    private fun navigate(activity: MainActivity, to: HostNavigationState) {
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "navigate", ReflectionHelpers.ClassParameter.from(HostNavigationState::class.java, to))
+        idle()
+    }
+
+    private fun chooseLine(activity: MainActivity, route: HostDestination.Conversation, index: Int) {
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "chooseConversationSim", ReflectionHelpers.ClassParameter.from(HostDestination.Conversation::class.java, route))
+        idle()
+        val list = (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog).listView
+        list.performItemClick(list.getChildAt(index), index, index.toLong())
+        idle()
+    }
+
+    private fun texts(activity: MainActivity): List<String> =
+        descendants(activity.window.decorView).filterIsInstance<TextView>().filter { it.isShown }.map { it.text.toString() }.toList()
+
+    private fun launch(intent: android.content.Intent? = null, block: (ActivityController<MainActivity>) -> Unit) {
+        val controller = Robolectric.buildActivity(MainActivity::class.java, intent).setup()
         try {
             idle()
             block(controller)

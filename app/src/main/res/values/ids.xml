@@ -69,7 +69,6 @@
     <item name="settings_otp_autofill" type="id" />
     <item name="detail_content_scroll" type="id" />
     <item name="main_navigation_rail" type="id" />
-    <item name="motion_revealed" type="id" />
     <item name="dialer_panel" type="id" />
     <item name="dialer_grip" type="id" />
     <item name="dialer_switch_side" type="id" />

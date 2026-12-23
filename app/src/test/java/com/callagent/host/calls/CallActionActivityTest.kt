@@ -143,6 +143,31 @@ class CallActionActivityTest {
     }
 
     @Test
+    fun aSecondCallDoesNotShowTheTimeOfTheFirst() {
+        assertTrue(coordinator.beginOutbound("sim-1", "+12025550106"))
+        assertTrue(coordinator.outboundAuthorized("fixture-first", System.currentTimeMillis() + 60000, System.currentTimeMillis()))
+        assertTrue(coordinator.registrationReady("fixture-first"))
+        assertTrue(coordinator.connected("fixture-first", System.nanoTime() - 65_000_000_000L))
+        fun show(call: String) = Intent(RuntimeEnvironment.getApplication(), CallActionActivity::class.java)
+            .putExtra(CallActionActivity.EXTRA_CALL_ID, call)
+        val controller = Robolectric.buildActivity(CallActionActivity::class.java, show("fixture-first")).setup()
+        try {
+            assertTrue(coordinator.ended("fixture-first"))
+            controller.pause().resume()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("how long it was stays readable", visibleTexts(controller.get()).any { it.startsWith("01:0") })
+            assertTrue(coordinator.clearTerminal("fixture-first"))
+            val now = System.currentTimeMillis()
+            assertTrue(coordinator.incomingInvite(IncomingInviteIdentity("fixture-engine", "fixture-second"),
+                CallAuthority("fixture-second", "incoming", "ringing", "sim-2", "+12025550107", now + 60000), now))
+            controller.newIntent(show("fixture-second"))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(visibleTexts(controller.get()).contains("+12025550107"))
+            assertFalse(visibleTexts(controller.get()).any { it.startsWith("01:0") })
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test
     fun callTimeReadsLikeAClock() {
         assertEquals("00:00", com.callagent.host.ui.CallScreenView.elapsed(-5L))
         assertEquals("04:09", com.callagent.host.ui.CallScreenView.elapsed(249_999L))

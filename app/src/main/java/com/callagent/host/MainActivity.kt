@@ -120,6 +120,7 @@ import com.callagent.host.mesh.NodeMonitor
 import com.callagent.host.contacts.ContactDirectory
 import com.callagent.host.contacts.ContactEntry
 import com.callagent.host.contacts.ContactPerson
+import com.callagent.host.contacts.SavedNumbers
 import com.callagent.host.ui.ContactPickerView
 import com.callagent.host.contacts.HostContactsRepository
 import androidx.core.util.Consumer
@@ -178,6 +179,8 @@ class MainActivity : AppCompatActivity() {
     private var shownConversation: Pair<List<SmsRecord>, Int>? = null
     private var navigation = HostNavigationState()
     private var draftSimId: String? = null
+    /** Whom the open composer writes to; the navigation may already be at the next conversation. */
+    private var draftPeer: String? = null
     private var composerTransfer: Pair<String, String>? = null
     private var smsThreadVisibleCount = 100
     private var smsConversationVisibleCount = 100
@@ -192,6 +195,7 @@ class MainActivity : AppCompatActivity() {
     private var callHistoryLoading = false
     /** This phone's contacts A to Z, for names and for the dialer and new-message pickers. */
     private var contactPeople: List<ContactPerson> = emptyList()
+    private var savedNumbers = SavedNumbers(emptyList())
     private var contactsLoadGeneration = 0L
     private var contactsLoaded = false
     private var recipientContactsUpdate: (() -> Unit)? = null
@@ -316,6 +320,7 @@ class MainActivity : AppCompatActivity() {
         dialerSearchQuery = savedInstanceState?.getString(STATE_DIALER_SEARCH).orEmpty()
         setUpWindow()
         navigation = restoreNavigation(savedInstanceState)
+        if (savedInstanceState != null) moveSearch(fromTwoPanes = savedInstanceState.getBoolean(STATE_NAV_TWO_PANES))
         sessionStore = SessionStore(this)
         preferences = ClientPreferences(this)
         pairingForm = ViewModelProvider(this)[PairingFormViewModel::class.java]
@@ -335,6 +340,7 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) dialIntentNumber(intent)?.let { number ->
             callDestination = number
             navigation = navigation.openDialer()
+            padLayer?.expand()
         }
         showDashboard()
         if (session != null) syncFromServer(showProgress = false)
@@ -373,6 +379,8 @@ class MainActivity : AppCompatActivity() {
         }
         CallRuntime.setAppVisible(this, true)
         if (session != null) refreshCallAvailability()
+        // A call may have begun or ended, or a permission been given, while nothing was listening.
+        renderCurrentScreen()
         // Contacts may have changed while the app was away.
         loadContacts()
     }
@@ -508,6 +516,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         executor.shutdownNow()
         nodeExecutor.shutdownNow()
+        // What is still waiting to run belongs to this window and would find the database closed.
+        mainHandler.removeCallbacksAndMessages(null)
         database.close()
         super.onDestroy()
     }
@@ -595,8 +605,12 @@ class MainActivity : AppCompatActivity() {
             next.destination == HostDestination.Home -> Motion.Enter.BACKWARD
             else -> Motion.Enter.FORWARD
         }
-        navigation = next
         if (next.destination != HostDestination.Dialer) dialerSearchQuery = ""
+        // What was typed moves to another line of the same conversation, never to another conversation.
+        val leaving = navigation.destination as? HostDestination.Conversation
+        val entering = next.destination as? HostDestination.Conversation
+        if (entering == null || entering.peer != leaving?.peer || entering.isNew != leaving.isNew) composerTransfer = null
+        navigation = next
         settingsMessage = null
         restoreFocusedInput = null
         restoreFocusedSelection = -1
@@ -779,6 +793,18 @@ class MainActivity : AppCompatActivity() {
         return restored.resized(state.getBoolean(STATE_NAV_TWO_PANES), twoPanes, callDestination)
     }
 
+    /** A search typed on one of the phone's screens is still there on the other. */
+    private fun moveSearch(fromTwoPanes: Boolean) {
+        if (fromTwoPanes == twoPanes || navigation.destination != HostDestination.Dialer) return
+        if (twoPanes) {
+            if (dialerSearchQuery.isNotBlank()) callSearchQuery = dialerSearchQuery
+            dialerSearchQuery = ""
+        } else {
+            dialerSearchQuery = callSearchQuery
+            callSearchQuery = ""
+        }
+    }
+
     private fun focusedInputKey(): String? {
         val focused = currentFocus ?: return null
         return when {
@@ -818,8 +844,8 @@ class MainActivity : AppCompatActivity() {
         mainHandler.post {
             if (!resumed || statusMessage != message) return@post
             val snackbar = Snackbar.make(scaffold, message, Snackbar.LENGTH_LONG)
-            // Above whatever the thumb is on, never over the call button.
-            (dialPad.takeIf { it.isShown } ?: scaffold.navigation.takeIf { !twoPanes && it.isShown })?.let { snackbar.anchorView = it }
+            // Above the docked pad's call button. The floating pad may be at the top, with no room above it.
+            (dialPad.takeIf { it.isShown && !it.floating } ?: scaffold.navigation.takeIf { !twoPanes && it.isShown })?.let { snackbar.anchorView = it }
             snackbar.show()
         }
     }
@@ -1368,6 +1394,7 @@ class MainActivity : AppCompatActivity() {
         composeRecipient = recipient
         composeBody = bodyInput
         draftSimId = selectedSimId
+        draftPeer = route.peer
         bindingDraft = false
         val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -1942,8 +1969,11 @@ class MainActivity : AppCompatActivity() {
         updateContactQuery()
     }
 
+    private fun savedNumbers(): SavedNumbers =
+        savedNumbers.takeIf { it.people === contactPeople } ?: SavedNumbers(contactPeople).also { savedNumbers = it }
+
     private fun contactName(number: String): String? {
-        return ContactDirectory.nameFor(contactPeople, number)
+        return savedNumbers().nameFor(number)
     }
 
     /** Reads the phone book in the background; the page updates only if it changed. */
@@ -2491,7 +2521,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (!validDialAddress(number)) {
-            dialPad.destination.error = "请输入有效号码"
+            showToast("请输入有效号码")
             return
         }
         val start = {
@@ -2552,7 +2582,7 @@ class MainActivity : AppCompatActivity() {
         val update = {
             val typed = recipient.text?.toString().orEmpty()
             // A saved number was chosen, or a number no contact has: nothing to suggest.
-            val done = ContactDirectory.isSavedNumber(contactPeople, typed) ||
+            val done = savedNumbers().has(typed) ||
                 typed.count(Char::isDigit) >= 3 && ContactDirectory.filter(contactPeople, typed).isEmpty()
             picker.setQuery(typed)
             container.visibility = if (done) View.GONE else View.VISIBLE
@@ -2646,10 +2676,13 @@ class MainActivity : AppCompatActivity() {
             .setTitle("选择发送线路")
             .setItems(labels) { _, which ->
                 val line = lines.getOrNull(which) ?: return@setItems
+                val next = navigation.openConversation(line.simId, route.peer, route.isNew)
+                // Already on this line: what is typed stays where it is.
+                if (next == navigation && selectedSimId == line.simId) return@setItems
                 composerTransfer = (composeRecipient?.text?.toString() ?: route.peer) to composeBody?.text?.toString().orEmpty()
                 saveVisibleDraft()
                 selectedSimId = line.simId
-                navigate(navigation.openConversation(line.simId, route.peer, route.isNew))
+                if (next == navigation) renderCurrentScreen() else navigate(next)
             }
             .setNegativeButton("取消", null)
             .show()
@@ -3179,6 +3212,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 mainHandler.post {
                     syncing = false
+                    if (isDestroyed) return@post
                     if (sessionStore.read()?.sameSessionInstance(expectedSession) != true || database !== expectedDatabase) {
                         showCurrentSession("配对账户已变化，已切换到该账户自己的缓存。")
                         return@post
@@ -3221,6 +3255,7 @@ class MainActivity : AppCompatActivity() {
             } catch (failure: Exception) {
                 mainHandler.post {
                     syncing = false
+                    if (isDestroyed) return@post
                     if (failure is SessionChanged) {
                         showCurrentSession("配对账户已变化，已切换到该账户自己的缓存。")
                     } else if (failure is SessionNeedsPairing || sessionStore.read() == null) {
@@ -3383,11 +3418,17 @@ class MainActivity : AppCompatActivity() {
     private fun saveVisibleDraft() {
         if (bindingDraft || composeBody == null) return
         val simId = draftSimId ?: return
-        val recipient = composeRecipient?.text?.toString()
-            ?: (navigation.destination as? HostDestination.Conversation)?.peer
-            ?: return
+        val recipient = composeRecipient?.text?.toString() ?: draftPeer ?: return
         val text = composeBody?.text?.toString().orEmpty()
-        runCatching { database.saveDraft(SmsDraft(simId, recipient, text)) }
+        runCatching {
+            // A line keeps one draft: only looking at a conversation must not empty the one for another.
+            if (composeRecipient == null && text.isEmpty()) {
+                val country = smsCountryLookup()(simId)
+                val other = database.loadDraft(simId)?.recipient?.let { SmsThreadIndex.key(it, country) != SmsThreadIndex.key(recipient, country) }
+                if (other == true) return
+            }
+            database.saveDraft(SmsDraft(simId, recipient, text))
+        }
     }
 
     private fun client(): ApiClient = ApiClient(sessionStore.read()?.apiBaseUrl ?: preferences.apiBaseUrl, sessionStore)

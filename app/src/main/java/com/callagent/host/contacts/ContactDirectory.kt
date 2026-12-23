@@ -92,33 +92,52 @@ object ContactDirectory {
         return sections
     }
 
-    /** The name saved for [number], comparing digits so "+86 138…" and "138…" agree. */
-    fun nameFor(people: List<ContactPerson>, number: String): String? {
-        val wanted = digits(number)
-        if (wanted.length < 3) return null
-        return people.firstOrNull { person ->
-            person.numbers.any { entry -> sameNumber(wanted, digits(entry.normalizedNumber ?: entry.number)) ||
-                sameNumber(wanted, digits(entry.number)) }
-        }?.name
-    }
-
-    /** A typed recipient that already names one saved number exactly. */
-    fun isSavedNumber(people: List<ContactPerson>, value: String): Boolean =
-        value.any(Char::isDigit) && nameFor(people, value) != null
-
-    private fun sameNumber(a: String, b: String): Boolean {
-        if (a.isEmpty() || b.isEmpty()) return false
-        if (a == b) return true
-        // A national number matches its international form ("13800138000" and "8613800138000").
-        val (short, long) = if (a.length < b.length) a to b else b to a
-        return short.length >= 7 && long.endsWith(short)
-    }
-
-    private fun digits(value: String): String = value.filter(Char::isDigit)
+    internal fun digits(value: String): String = value.filter(Char::isDigit)
 
     private fun labelRank(label: String): Int = when {
         label == OTHER -> 100
         label.length == 1 && label[0] in 'A'..'Z' -> label[0] - 'A'
         else -> 50
+    }
+}
+
+/**
+ * Whose number is whose, for a list that asks for every row. Comparing digits
+ * makes "+86 138…" and "138…" agree: a national number is the end of its
+ * international form, so the last seven digits narrow it to a few.
+ */
+class SavedNumbers(val people: List<ContactPerson>) {
+    private class Saved(val digits: String, val name: String)
+
+    private val short = HashMap<String, String>()
+    private val byEnding = HashMap<String, ArrayList<Saved>>()
+
+    init {
+        people.forEach { person ->
+            person.numbers.flatMap { listOfNotNull(it.normalizedNumber, it.number) }.map(ContactDirectory::digits).distinct().forEach { number ->
+                when {
+                    number.isEmpty() -> Unit
+                    number.length < ENDING -> short.getOrPut(number) { person.name }
+                    else -> byEnding.getOrPut(number.takeLast(ENDING)) { ArrayList(1) } += Saved(number, person.name)
+                }
+            }
+        }
+    }
+
+    fun nameFor(number: String): String? {
+        val wanted = ContactDirectory.digits(number)
+        return when {
+            wanted.length < 3 -> null
+            wanted.length < ENDING -> short[wanted]
+            else -> byEnding[wanted.takeLast(ENDING)]?.firstOrNull { it.digits.endsWith(wanted) || wanted.endsWith(it.digits) }?.name
+        }
+    }
+
+    /** A typed recipient that already names one saved number exactly. */
+    fun has(value: String): Boolean = nameFor(value) != null
+
+    private companion object {
+        /** Shorter ones are service numbers and match only themselves. */
+        const val ENDING = 7
     }
 }

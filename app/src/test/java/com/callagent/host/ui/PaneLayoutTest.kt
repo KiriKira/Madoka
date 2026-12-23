@@ -16,6 +16,7 @@ class PaneLayoutTest {
         assertEquals("held upright", WindowRoom.MEDIUM, WindowRoom.of(704, 932))
         assertEquals("the emulator's 7.6 inch foldable", WindowRoom.MEDIUM, WindowRoom.of(673, 841))
         assertEquals("a phone on its side is too low for two columns", WindowRoom.MEDIUM, WindowRoom.of(850, 390))
+        assertEquals("a window too low for the pad under two search bars", WindowRoom.MEDIUM, WindowRoom.of(900, 500))
         assertEquals("half an unfolded screen", WindowRoom.COMPACT, WindowRoom.of(460, 704))
         assertTrue(WindowRoom.MEDIUM.floatsDialPad && WindowRoom.EXPANDED.floatsDialPad && !WindowRoom.COMPACT.floatsDialPad)
     }
