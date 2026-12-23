@@ -1025,6 +1025,8 @@ class HostCallService : android.app.Service() {
             runCatching { callEngine?.suspendAudio(engineCallId) }
         }
         try {
+            // Sockets first: what the engine sends next must not wait on the old network.
+            if (wasUnavailable || changed) com.callagent.rtcmedia.NodeControlSocket.networkChanged()
             callEngine?.refreshNetwork()
         } catch (_: Exception) {
             if (call != null) {
