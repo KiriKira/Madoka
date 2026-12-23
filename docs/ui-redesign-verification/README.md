@@ -5,14 +5,14 @@
 ## 运行来源
 
 - 仓库：`KiriKira/Madoka`
-- 源提交：`7336a6b091c7fe021db64f95739aa5456933a2b3`
-- GitHub Actions run：[51313832202](https://github.com/KiriKira/Madoka/actions/runs/51313832202)
-- artifact ID：`17656210402`
-- artifact digest：`sha256:806f953245bbbc5827c177b0c3414ab13b8e4aa2201d9292f294a8f6b76448f2`
-- APK：`app-debug.apk`，SHA-256 `0dad059cc939c2b98286232e432c899bdc9a3c1b924ddb1fa34863fe2b855238`，22651252 字节
-- artifact 内未配对 smoke：`pass`（2026-12-23T11:00:11.882637+00:00）
-- artifact 内配对 fixture：`pass`（2026-12-23T11:04:17.522659+00:00）
-- 报告生成时间：`2026-12-23T11:04:33Z`
+- 源提交：`860e19542c5a40aa6922d07b717e0c6956ab9bf1`
+- GitHub Actions run：[51353929819](https://github.com/KiriKira/Madoka/actions/runs/51353929819)
+- artifact ID：`17673467043`
+- artifact digest：`sha256:3f1be82b08100f70e4b0fb502709afdf36ae8d6bfd94593f86827952c6f6585a`
+- APK：`app-debug.apk`，SHA-256 `161a7dc6066a3b4a74ce3c67b871106589280a85b3ef81eedde783917e75e205`，22667636 字节
+- artifact 内未配对 smoke：`pass`（2026-12-23T14:38:10.487974+00:00）
+- artifact 内配对 fixture：`pass`（2026-12-23T14:42:11.166682+00:00）
+- 报告生成时间：`2026-12-23T14:42:28Z`
 
 ## 验证范围
 
@@ -26,43 +26,43 @@
 
 | 页面 | PNG | 尺寸 | 文件 SHA-256 |
 |---|---|---:|---|
-| 三标签导航 | [`images/host_navigation_initial.png`](images/host_navigation_initial.png) | 1768 × 2208 | `a92bbe46bd70b09da0a485eb6e53d5047e2de5047b73af479eee14bb08e657b2` |
-| 未配对电话记录页 | [`images/host_call_history.png`](images/host_call_history.png) | 1768 × 2208 | `13916051525bf2c7ce8019681e3b10d2bc20d9cf344e1865ca7b55bb24690dbc` |
-| 独立拨号键盘 | [`images/host_dialpad.png`](images/host_dialpad.png) | 1768 × 2208 | `d7c129b78656cdf16e3ecc59260a4081e3ff9434c8fc1641ac8114b176ad4cb0` |
-| 短信会话列表 | [`images/host_sms_thread_list.png`](images/host_sms_thread_list.png) | 1768 × 2208 | `a091178c6e8b742615f8015de68e5f442c857e2de4e299e4886a797dc87bfd2d` |
-| 设置与配对表单 | [`images/host_settings_tab.png`](images/host_settings_tab.png) | 1768 × 2208 | `7e0c4225333baedc1c2274ab523f2e53ee31a3b26ad5f401dfa2895579bbb65f` |
-| 设置中的短信备份入口 | [`images/host_settings_backup_entry.png`](images/host_settings_backup_entry.png) | 1768 × 2208 | `867ed8f993400f89770cc86bce083e2176dba32eb7cd31542b35285b865be535` |
-| 主界面合拢窗口 | [`images/folded_ui.png`](images/folded_ui.png) | 1768 × 2208 | `0fb1042fa425de692b299447bcbdfdd1028c115145f4da46d00484dc61f5b411` |
-| 主界面展开窗口 | [`images/unfolded_ui.png`](images/unfolded_ui.png) | 1768 × 2208 | `0fb1042fa425de692b299447bcbdfdd1028c115145f4da46d00484dc61f5b411` |
-| 显示挖孔时的主界面 | [`images/hole_cutout_enabled.png`](images/hole_cutout_enabled.png) | 1768 × 2208 | `f2813dd9d81fffc08468a6698af835ddf206794163a5d30f7dd14a07804611c9` |
-| 滚动后可见的备份入口 | [`images/main-backup-entry-host.png`](images/main-backup-entry-host.png) | 1768 × 2208 | `29edf938e76a12c1b9fe6d0fd7866df28fca715edd066451ec345c3a72382f70` |
-| 短信备份与归档页面 | [`images/backup-overview.png`](images/backup-overview.png) | 1768 × 2208 | `e9b56712e24082dc6acd1db728614532c13e8e9f8ea57784b867dce0ad2f7a9d` |
-| 备份页面横屏 | [`images/backup-rotation-landscape.png`](images/backup-rotation-landscape.png) | 2208 × 1768 | `921879ef9992a10259b2684ce99da701fbd464b53d4a00a02680ffcfbaddab7f` |
-| 备份页面竖屏 | [`images/backup-rotation-portrait.png`](images/backup-rotation-portrait.png) | 1768 × 2208 | `f43ec6959f7e4e58b68f4dc41351b4607fc796f6a9f173346acbd636dcde9615` |
-| 备份页面合拢 | [`images/backup-folded.png`](images/backup-folded.png) | 1768 × 2208 | `5e2c7c219fbaf7756b36de25f2436911f15ee4f7b5d66d3d3c667b88bcde4a70` |
-| 备份页面展开 | [`images/backup-unfolded.png`](images/backup-unfolded.png) | 1768 × 2208 | `f43ec6959f7e4e58b68f4dc41351b4607fc796f6a9f173346acbd636dcde9615` |
-| 挖孔安全区中的备份页面 | [`images/backup-cutout.png`](images/backup-cutout.png) | 1768 × 2208 | `f43ec6959f7e4e58b68f4dc41351b4607fc796f6a9f173346acbd636dcde9615` |
-| 合成短信归档导入预览 | [`images/backup-import-preview.png`](images/backup-import-preview.png) | 1768 × 2208 | `921d78a18abbdcd340a0004d9e89620ab63a9eca2f0cbefcba8d8a07abe2ed11` |
-| 导入后的归档历史 | [`images/backup-imported-history.png`](images/backup-imported-history.png) | 1768 × 2208 | `8c51528346f045f3fbdfbeee5a3007742b2a341ddc8cf020ac4241414979032b` |
-| 配对状态下的三标签 | [`images/paired-fixture/paired_three_tabs.png`](images/paired-fixture/paired_three_tabs.png) | 1768 × 2208 | `0c29ead7caa936ecd286c0af524790e3d799d5cb45f7a1e12d1ec75d9428fbd6` |
-| 双 SIM 合成通话记录 | [`images/paired-fixture/paired_call_history.png`](images/paired-fixture/paired_call_history.png) | 1768 × 2208 | `9ff78937113b66112fbd5b464196e3f5096914cfbf36de403020998c8c3dc7e1` |
-| 从通话记录预填号码的拨号页 | [`images/paired-fixture/paired_dialpad_from_history.png`](images/paired-fixture/paired_dialpad_from_history.png) | 1768 × 2208 | `92b2b566d994c6072a968ab48c39333f651d5ba19fbfcbfd7e5084d7555e96e8` |
-| 配对状态下的独立拨号键盘 | [`images/paired-fixture/paired_dialpad.png`](images/paired-fixture/paired_dialpad.png) | 1768 × 2208 | `92b2b566d994c6072a968ab48c39333f651d5ba19fbfcbfd7e5084d7555e96e8` |
-| 三条合成短信会话 | [`images/paired-fixture/paired_sms_threads.png`](images/paired-fixture/paired_sms_threads.png) | 1768 × 2208 | `cd641b340929398122ceb4d07972f88cad61a30eb508ccc56218b62977e653ce` |
-| 合拢窗口中的短信会话 | [`images/paired-fixture/paired_sms_threads_folded.png`](images/paired-fixture/paired_sms_threads_folded.png) | 1768 × 2208 | `eef5025b47d53118325411146c97b43dce37d0bf4c18781c9ccdfdda870c6571` |
-| 展开窗口中的短信会话 | [`images/paired-fixture/paired_sms_threads_unfolded.png`](images/paired-fixture/paired_sms_threads_unfolded.png) | 1768 × 2208 | `eef5025b47d53118325411146c97b43dce37d0bf4c18781c9ccdfdda870c6571` |
-| 既有短信对话与回复框 | [`images/paired-fixture/paired_sms_conversation.png`](images/paired-fixture/paired_sms_conversation.png) | 1768 × 2208 | `1588a92a2382f5558bcf2d00d81f604648b4f97638de4a3c75f3911b079eae8d` |
-| 新短信编辑页 | [`images/paired-fixture/paired_new_message.png`](images/paired-fixture/paired_new_message.png) | 1768 × 2208 | `7162b7d9c2d3fd4415817bf21dbcb6eeef37828562bf4d62a8656bb3e7035447` |
-| 选择 SIM 2 的新短信页 | [`images/paired-fixture/paired_new_message_sim_b.png`](images/paired-fixture/paired_new_message_sim_b.png) | 1768 × 2208 | `2e8eaf240c0a0754cda493fa5a57b4cb06b486129075eb3a962dd51a78f79696` |
-| 横屏且键盘显示时的短信草稿 | [`images/paired-fixture/paired_new_message_landscape.png`](images/paired-fixture/paired_new_message_landscape.png) | 2208 × 1768 | `98c91b4146f89b4386533629ebe12ce007fc18b9da9f8636af3e083b10533f9f` |
-| 合拢窗口中的短信草稿 | [`images/paired-fixture/paired_new_message_folded.png`](images/paired-fixture/paired_new_message_folded.png) | 1768 × 2208 | `13c14f43bf9b6ee503e44479f3d7e31735f03cbbfd4439f1fca0ea4578746f34` |
-| 展开窗口中的短信草稿 | [`images/paired-fixture/paired_new_message_unfolded.png`](images/paired-fixture/paired_new_message_unfolded.png) | 1768 × 2208 | `1dff1be885124ab5d900630d59fbd61995a66dfd51a644ab7d462b484045dd2d` |
-| 配对状态下的设置 | [`images/paired-fixture/paired_settings.png`](images/paired-fixture/paired_settings.png) | 1768 × 2208 | `0f0bfb62a4223c1d234746592e668bfd46cdd7c52baafd5b9cb4ec4a8e9a834b` |
-| 配对设置中的短信备份入口 | [`images/paired-fixture/paired_settings_backup.png`](images/paired-fixture/paired_settings_backup.png) | 1768 × 2208 | `f99d6e8e72ca43b2f6fc89aa87f71f2419e56755d8d4a8f47da300d24e22516a` |
-| 合成出站呼叫准备界面 | [`images/paired-fixture/call-synthetic-dialing.png`](images/paired-fixture/call-synthetic-dialing.png) | 1768 × 2208 | `2634fcd0ce58cf7c43a4b5a659eb205e5d65c953119be8e7a3ea3f4272ac1f8b` |
-| 合成通话中界面 | [`images/paired-fixture/call-synthetic-active.png`](images/paired-fixture/call-synthetic-active.png) | 1768 × 2208 | `51a6e841db9b923a9290de8da9cfab45bf863da50137f44cdfecc7a78a89bd55` |
-| 合成通话键盘界面 | [`images/paired-fixture/call-synthetic-keypad.png`](images/paired-fixture/call-synthetic-keypad.png) | 1768 × 2208 | `51a6e841db9b923a9290de8da9cfab45bf863da50137f44cdfecc7a78a89bd55` |
-| 合成来电界面 | [`images/paired-fixture/call-synthetic-incoming.png`](images/paired-fixture/call-synthetic-incoming.png) | 1768 × 2208 | `73bc669052177de0a97bcdeae5cea95d9d7dcc9d1769c258685a213f8cc9015c` |
+| 三标签导航 | [`images/host_navigation_initial.png`](images/host_navigation_initial.png) | 1768 × 2208 | `bf0e11f5ea493de36ba6a0f20b286978db553404ef65a343b75e5a1166388e2a` |
+| 未配对电话记录页 | [`images/host_call_history.png`](images/host_call_history.png) | 1768 × 2208 | `bc7e7800320a0e14af1b66cf1f573d902dac83ce061f423e56516a3eaef84e4d` |
+| 独立拨号键盘 | [`images/host_dialpad.png`](images/host_dialpad.png) | 1768 × 2208 | `aa8701173dd89aac2b63f9b3b76f583a2c356de8ab2b257c032f93cf3dc6d8ca` |
+| 短信会话列表 | [`images/host_sms_thread_list.png`](images/host_sms_thread_list.png) | 1768 × 2208 | `09326828ad9b73f5b514d8237ba5c7d990d292865ad836ba824ae22a333bd90f` |
+| 设置与配对表单 | [`images/host_settings_tab.png`](images/host_settings_tab.png) | 1768 × 2208 | `a607356e4ccac92d1030c86823c49d5783d965a4b8e5773f5fbf76cbd5b4377b` |
+| 设置中的短信备份入口 | [`images/host_settings_backup_entry.png`](images/host_settings_backup_entry.png) | 1768 × 2208 | `e5a5a0c793b5fc252c679f1b3e6ef14cedcbe42f10ce71a56b99598bc1a1583a` |
+| 主界面合拢窗口 | [`images/folded_ui.png`](images/folded_ui.png) | 1768 × 2208 | `69c9d70813833bfce1c4ea5decb30c2b25cca60c4b72b6b93f678725fd11b375` |
+| 主界面展开窗口 | [`images/unfolded_ui.png`](images/unfolded_ui.png) | 1768 × 2208 | `ba3936a2cd9049700cb4936259c3dedd677cea310dc8559cf035f8c0b6a39a62` |
+| 显示挖孔时的主界面 | [`images/hole_cutout_enabled.png`](images/hole_cutout_enabled.png) | 1768 × 2208 | `69c4a66d132431d308f50407654739a6188d4056e3c81e84f9e01703cb2628ff` |
+| 滚动后可见的备份入口 | [`images/main-backup-entry-host.png`](images/main-backup-entry-host.png) | 1768 × 2208 | `a053ad697135983cf033ea966d794fdfc9bde88b9addb7f0126a59c219b02f63` |
+| 短信备份与归档页面 | [`images/backup-overview.png`](images/backup-overview.png) | 1768 × 2208 | `7abfcbde0ce2b6fc29364337d1c1456c7364a7f33b41edf43dc0a7b042915539` |
+| 备份页面横屏 | [`images/backup-rotation-landscape.png`](images/backup-rotation-landscape.png) | 2208 × 1768 | `8e392a41fd212fd47b73948e694d7375fc10f82c3576d5fb8e83ad5cced1144a` |
+| 备份页面竖屏 | [`images/backup-rotation-portrait.png`](images/backup-rotation-portrait.png) | 1768 × 2208 | `6b9a14d46364cd5de1a97e6eec1bd6a280ff474800160061734d8eacb23c37b8` |
+| 备份页面合拢 | [`images/backup-folded.png`](images/backup-folded.png) | 1768 × 2208 | `1cf75ef5534b2c41de6ef22ba4392a952f4cfe8ad8248145c9ddf6e91b1b18c3` |
+| 备份页面展开 | [`images/backup-unfolded.png`](images/backup-unfolded.png) | 1768 × 2208 | `6b9a14d46364cd5de1a97e6eec1bd6a280ff474800160061734d8eacb23c37b8` |
+| 挖孔安全区中的备份页面 | [`images/backup-cutout.png`](images/backup-cutout.png) | 1768 × 2208 | `6b9a14d46364cd5de1a97e6eec1bd6a280ff474800160061734d8eacb23c37b8` |
+| 合成短信归档导入预览 | [`images/backup-import-preview.png`](images/backup-import-preview.png) | 1768 × 2208 | `bdfad130b5317f2c2635517aa11d901e346700229c315a2209b6ad59cbed1a33` |
+| 导入后的归档历史 | [`images/backup-imported-history.png`](images/backup-imported-history.png) | 1768 × 2208 | `014348a5957df4c433862651a04b1b4361f131e2c9680730ee5850cbc63531bc` |
+| 配对状态下的三标签 | [`images/paired-fixture/paired_three_tabs.png`](images/paired-fixture/paired_three_tabs.png) | 1768 × 2208 | `d169c8695ac61d8e1de8255defcb3ddc0242f0f012ac180dbc3e13649a5f64ec` |
+| 双 SIM 合成通话记录 | [`images/paired-fixture/paired_call_history.png`](images/paired-fixture/paired_call_history.png) | 1768 × 2208 | `d57a1eb585f89e1350eed00492e785a5f331ef9058eeed73e0c4dfc19bb4428c` |
+| 从通话记录预填号码的拨号页 | [`images/paired-fixture/paired_dialpad_from_history.png`](images/paired-fixture/paired_dialpad_from_history.png) | 1768 × 2208 | `9f781cce1a3240b7600991be9a3eb3a7851fa1b13e2f1734e17cbd64fac5477f` |
+| 配对状态下的独立拨号键盘 | [`images/paired-fixture/paired_dialpad.png`](images/paired-fixture/paired_dialpad.png) | 1768 × 2208 | `9f781cce1a3240b7600991be9a3eb3a7851fa1b13e2f1734e17cbd64fac5477f` |
+| 三条合成短信会话 | [`images/paired-fixture/paired_sms_threads.png`](images/paired-fixture/paired_sms_threads.png) | 1768 × 2208 | `e08ee26cb9d0f5325a11bc7b485dc22b3dc0b60a6efc8c3e66c7cd65fb4e994e` |
+| 合拢窗口中的短信会话 | [`images/paired-fixture/paired_sms_threads_folded.png`](images/paired-fixture/paired_sms_threads_folded.png) | 1768 × 2208 | `e08ee26cb9d0f5325a11bc7b485dc22b3dc0b60a6efc8c3e66c7cd65fb4e994e` |
+| 展开窗口中的短信会话 | [`images/paired-fixture/paired_sms_threads_unfolded.png`](images/paired-fixture/paired_sms_threads_unfolded.png) | 1768 × 2208 | `e08ee26cb9d0f5325a11bc7b485dc22b3dc0b60a6efc8c3e66c7cd65fb4e994e` |
+| 既有短信对话与回复框 | [`images/paired-fixture/paired_sms_conversation.png`](images/paired-fixture/paired_sms_conversation.png) | 1768 × 2208 | `3088fa1286e12cb7c5e4b42cb9be7fd1a4013b0daccee4b7be7b9db3835ae1bc` |
+| 新短信编辑页 | [`images/paired-fixture/paired_new_message.png`](images/paired-fixture/paired_new_message.png) | 1768 × 2208 | `1a9aafb8e6a6679466acca3664d9027e90c03c43e03884ff57774e1929e5070e` |
+| 选择 SIM 2 的新短信页 | [`images/paired-fixture/paired_new_message_sim_b.png`](images/paired-fixture/paired_new_message_sim_b.png) | 1768 × 2208 | `e38f91b3c7e9be8f8059e2b04c8a2da06c02d06561324c97e4aee2880a60ccd7` |
+| 横屏且键盘显示时的短信草稿 | [`images/paired-fixture/paired_new_message_landscape.png`](images/paired-fixture/paired_new_message_landscape.png) | 2208 × 1768 | `80f6a44d3db98cd69e189d8e93f6467c0d184834580041314344e3fb9edad75c` |
+| 合拢窗口中的短信草稿 | [`images/paired-fixture/paired_new_message_folded.png`](images/paired-fixture/paired_new_message_folded.png) | 1768 × 2208 | `342162d848afef24a7a6b4262d3fb783c77d0323e33f7279c7c02318971d3e85` |
+| 展开窗口中的短信草稿 | [`images/paired-fixture/paired_new_message_unfolded.png`](images/paired-fixture/paired_new_message_unfolded.png) | 1768 × 2208 | `d340775894838ee7c7afef0529ff2b65aec4d150eacc60a582bbdce7ebed12d3` |
+| 配对状态下的设置 | [`images/paired-fixture/paired_settings.png`](images/paired-fixture/paired_settings.png) | 1768 × 2208 | `d99ff92c4e227b3862f3c174c6f778af3598eac215cf068f0fd424357d75aa92` |
+| 配对设置中的短信备份入口 | [`images/paired-fixture/paired_settings_backup.png`](images/paired-fixture/paired_settings_backup.png) | 1768 × 2208 | `743e71dc4a2ee61a59904ae7d039fc2bbac6911bbe3c29132c8e9a60e1a1486b` |
+| 合成出站呼叫准备界面 | [`images/paired-fixture/call-synthetic-dialing.png`](images/paired-fixture/call-synthetic-dialing.png) | 1768 × 2208 | `99d32a6fffeed67170d65ea1e4864d14e9e43ae62fa67a481d2817f2d63b2f97` |
+| 合成通话中界面 | [`images/paired-fixture/call-synthetic-active.png`](images/paired-fixture/call-synthetic-active.png) | 1768 × 2208 | `acf995f93e9b529222e1f62898227136257518774f5b0c00144fe118e27f1746` |
+| 合成通话键盘界面 | [`images/paired-fixture/call-synthetic-keypad.png`](images/paired-fixture/call-synthetic-keypad.png) | 1768 × 2208 | `acf995f93e9b529222e1f62898227136257518774f5b0c00144fe118e27f1746` |
+| 合成来电界面 | [`images/paired-fixture/call-synthetic-incoming.png`](images/paired-fixture/call-synthetic-incoming.png) | 1768 × 2208 | `b29e96dcc28c17c18432098a0df4c2389132190e46ba8f7f7f3adeff1a4e6942` |
 
 ## 截图
 
@@ -234,9 +234,9 @@
 
 | artifact 文件 | SHA-256 |
 |---|---|
-| `results.json` | `736634f2d6fc4cec8043c21a0981a9edebfa5da64b0d7561f49b2e16218e5f07` |
-| `screenshot_manifest.json` | `97054a8bc146b4cf82e5e47d255741e82cd037c9d1e17e4b09bf4e1801f4fcd3` |
-| `paired-fixture/results.json` | `ae7b10b6dd48a856691f38fe4924845a4b56e15bc8e7d5a66fd3daa3722e3bbb` |
-| `paired-fixture/fixture_manifest.json` | `84bd1a577d852b638c5360a249fdee8e0e2a21e920b702116666e9f547aa1379` |
+| `results.json` | `3ef0892497c7188f29d1fd67a2fc67d9a7107aa060bd177a81a715595e7c5adf` |
+| `screenshot_manifest.json` | `dcc4b3f2c871b1aafffdf2f67988a515f0482f73aa1b429fd06644881b3ca6ec` |
+| `paired-fixture/results.json` | `117ffc5fe8411597add020681053e7a4e4d74d641380c7f827dbba1acf36058c` |
+| `paired-fixture/fixture_manifest.json` | `11101005c901c5c641fa74075895ff299ca3d3418f221dd11d321dd8153174db` |
 
 初始评审材料保留在 `images-initial/`、`initial-evidence.json`、`initial-ui-results.json` 和 `local-checks.json`；它们与本次通过的 KVM 截图分开保存。机器可读运行信息见 [`verified-run.json`](verified-run.json)。
