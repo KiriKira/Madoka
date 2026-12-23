@@ -6,19 +6,12 @@
     <item name="pairing_device_name" type="id" />
     <item name="adaptive_content_host" type="id" />
     <item name="main_content_scroll" type="id" />
-    <item name="horizontal_fold_top_scroll" type="id" />
-    <item name="horizontal_fold_bottom_scroll" type="id" />
-    <item name="dashboard_panel_row" type="id" />
-    <item name="dashboard_overview_panel" type="id" />
-    <item name="dashboard_messages_panel" type="id" />
-    <item name="remote_sim_selector" type="id" />
     <item name="sms_search" type="id" />
     <item name="sms_recipient" type="id" />
     <item name="sms_recipient_contacts" type="id" />
     <item name="sms_body" type="id" />
     <item name="sms_backup_archive_entry" type="id" />
     <item name="full_backup_entry" type="id" />
-    <item name="call_destination" type="id" />
     <item name="main_bottom_navigation" type="id" />
     <item name="tab_phone" type="id" />
     <item name="tab_messages" type="id" />
@@ -74,4 +67,17 @@
     <item name="settings_nodes_add" type="id" />
     <item name="settings_auto_copy_codes" type="id" />
     <item name="settings_otp_autofill" type="id" />
+    <item name="detail_content_scroll" type="id" />
+    <item name="main_navigation_rail" type="id" />
+    <item name="dialer_panel" type="id" />
+    <item name="dialer_grip" type="id" />
+    <item name="dialer_switch_side" type="id" />
+    <item name="dialer_collapse" type="id" />
+    <item name="dialer_search" type="id" />
+    <item name="detail_placeholder" type="id" />
+    <item name="settings_section_server" type="id" />
+    <item name="settings_section_devices" type="id" />
+    <item name="settings_section_reception" type="id" />
+    <item name="settings_section_permissions" type="id" />
+    <item name="settings_section_diagnostics" type="id" />
 </resources>

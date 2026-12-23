@@ -1,18 +1,40 @@
 # Host UI navigation and smoke evidence
 
-The host app has three primary destinations: **电话**, **短信**, and **设置**. Dialing and SMS conversations open as separate pages. The layout keeps the same navigation model on compact and foldable windows, with system bars, the display cutout, the keyboard, and the hinge accounted for during resize and rotation.
+The host app has three primary destinations: **电话**, **短信**, and **设置**. On a folded phone, dialing, SMS conversations and settings pages open as separate pages; on an unfolded one they stand beside their list. System bars, the display cutout, the keyboard, and the hinge are accounted for during resize and rotation.
+
+## Window sizes
+
+The layout follows the window, never the phone model. It is decided once per activity (`WindowRoom`), because Android recreates the activity when the phone folds, rotates or is resized.
+
+| Room | Window | Layout |
+|---|---|---|
+| Compact | under 600 dp wide: a phone, a foldable's cover screen | One page, bottom bar, the dial pad docked under the contacts. On a short cover screen its keys shrink so that people stay in sight above it. |
+| Medium | from 600 dp wide: an unfolded screen held upright, a cover screen on its side | One page, bottom bar, and a **floating dial pad**. In a low window the page makes room beside the pad, so it never covers the search. |
+| Expanded | from 720 dp wide and 560 dp high: an unfolded screen | Navigation rail, list and detail side by side. On the phone tab the calls, the contacts and the dial pad are on one screen. |
+
+The floating dial pad (`FloatingPadLayer`) is 284 dp wide, for one thumb. Drag its handle to put it at either edge and any height, or throw it to the other side; a tap on the handle or on the arrows does the same. The down arrow folds it into a round button. Side, height and folded state are remembered (`DialPadPlacement`), and the call screen keeps its buttons on the same side. Pages scroll clear of the pad.
+
+The two panes meet at the hinge, or in the middle when no hinge is reported, and keep 8 dp away from it while the screen is bent. With the phone standing half folded on a table, the pad and the call buttons go to the flat half.
+
+Folding keeps the place: a number or a search typed beside the call list is on the dial pad after folding, and back again; an open conversation or settings page stays open, and each page returns to where it was being read.
 
 ## Visual style
 
 The screens follow the Google Phone and Google Messages apps (Material 3 Expressive, dynamic color on Android 12+):
 
-- Phone and Messages open with a full-width search pill; the old-phone status sits below it as a tonal card.
+- Phone, the dial pad and Messages open with a search pill that takes any text from the system keyboard. People are found by characters, full or partial pinyin, initials, number, and by the dial-pad keys that spell them (973 finds 张三丰); the old-phone status sits below it as a tonal card.
 - Lists are stacks of rounded tiles: large corners at the ends of a group, small corners and 2 dp gaps between items. Call history is grouped into 今天 / 昨天 / 更早, with a direction arrow (incoming, outgoing, missed in red), SIM and time; the trailing phone button redials on the same SIM when calling is ready, otherwise it opens the dial pad.
 - People get a colored circle with the first letter of the contact name, or a person icon for bare numbers.
 - The dial pad shows a large centered number above pill-shaped tonal keys, SIM chips, a green call button and a backspace in the "#" column (long-press clears).
 - Conversations use chat bubbles (incoming left in a neutral tone, sent right in the primary color) with day separators, and a composer row of SIM button, pill text box and round send button.
-- Settings is a list of grouped tiles with icons, including the 自动复制验证码 switch.
-- The in-call screen has a large avatar, round 静音 / 键盘 / 音频 toggles, a red hang-up pill, and round 拒接 / 接听 buttons for incoming calls.
+- Settings opens with the old phone's state and one tile per page (服务器与节点, 已配对设备, 接收与省电, 通知与权限, 诊断), each with a one-line summary, followed by the backup entries.
+- The in-call screen has a large avatar, the call time, round 静音 / 键盘 / 听筒 toggles, a red hang-up pill, and round 拒接 / 接听 buttons for incoming calls.
+
+## Movement
+
+`Motion` holds the few animations: pages slide in the direction one goes (deeper or back) and fade between tabs, the dial pad springs to its resting place, keys give under the finger, a new message rises into the conversation, controls that appear during a call rise into place, and a soft beat behind the picture means a phone is ringing. The keyboard moves the page along with it. Nothing moves when animations are turned off in the system settings.
+
+A sync or a call update changes a page in place. The field being typed in, the reading position and the button under the finger are never replaced.
 
 Buttons that became icons keep their former label as the accessibility description (返回, 发送, 挂断, 接听, 拒接, 键盘), so the smoke anchors still find them by text.
 
@@ -22,14 +44,16 @@ Buttons that became icons keep their former label as the accessibility descripti
 |---|---|---|
 | Remote gateway status (top of Phone and Messages; full card in Settings) | Old-phone online/offline with last-seen time, battery and charging, voice readiness, and per-SIM signal bars, network type, roaming and confirmation problems. Tapping the compact strip opens Settings. A heartbeat older than 120 s is shown as offline and hides stale signal. | `gateway_status_card` |
 | Phone | Call-history rows; selecting one opens the dial pad with its number filled. The dial-pad floating button opens an empty dial pad. | `main_bottom_navigation`, `tab_phone`, `call_history_search`, `call_history_list`, `call_history_item`, `dialer_open` |
-| Dial pad | Destination, contact candidates, SIM selector, 3×4 keypad, outbound button, and the reason calling is unavailable (not paired, server calling not configured, old phone offline, SIM awaiting confirmation, SIM revision changing) | `dialer_destination`, `dialer_contact_list`, `dialer_sim_selector`, `dialer_keypad`, `keypad_1` … `keypad_hash`, `dialer_call_button`, `dialer_readiness` |
+| Dial pad | Contact search, destination, contact candidates, SIM selector, 3×4 keypad, outbound button, and the reason calling is unavailable (not paired, server calling not configured, old phone offline, SIM awaiting confirmation, SIM revision changing) | `dialer_search`, `dialer_destination`, `dialer_contact_list`, `dialer_sim_selector`, `dialer_keypad`, `keypad_1` … `keypad_hash`, `dialer_call_button`, `dialer_readiness` |
 | Messages | SMS threads, latest message, and a SIM badge on each thread | `tab_messages`, `sms_thread_list`, `sms_thread_item`, `sms_thread_sim_badge`, `sms_compose_fab` |
 | Conversation/editor | Existing conversation shows the recipient in a read-only heading with reply fields; a new message adds a recipient input. SIM is selected here. | `sms_thread_header`, `sms_conversation_list`, new-message `sms_recipient`, `sms_thread_sim_selector`, `sms_body`, `sms_thread_send` |
-| Settings | Server pairing, paired-device state, notification/battery/contacts permissions, and SMS backup/archive entry | `tab_settings`, `pairing_server`, `pairing_code`, `pairing_device_name`, `sms_backup_archive_entry` |
+| Settings | Pairing form (unpaired) or the old phone's state, the settings pages, and the backup entries | `tab_settings`, `pairing_server`, `pairing_code`, `pairing_device_name`, `settings_section_server`, `settings_section_devices`, `settings_section_reception`, `settings_section_permissions`, `settings_section_diagnostics`, `sms_backup_archive_entry` |
+| Settings pages | Server, nodes and relay; paired devices; background reception and power; notification, battery and contacts permissions; test call, standby statistics and run log | `settings_node_list`, `settings_device_list`, `settings_incoming_calls`, `settings_background_sync`, `settings_notifications`, `settings_battery`, `settings_contacts`, `settings_run_log` |
+| Unfolded screen | The rail in place of the bottom bar, and the second pane | `main_navigation_rail`, `detail_content_scroll`, `detail_placeholder`, `dialer_panel`, `dialer_grip`, `dialer_switch_side`, `dialer_collapse` |
 
 The phone can search the device's contacts for names and numbers. Without Android Contacts permission, the dial pad still accepts direct number entry and displays the permission explanation. The smoke leaves Contacts permission denied and does not read the emulator address book.
 
-After pairing, background SMS synchronization starts automatically; there is no sync or history-backfill switch. Server pairing/device management and the existing **短信备份与归档** entry remain in Settings. Sending a message or placing a call still requires a deliberate user action.
+After pairing, background SMS synchronization starts automatically; there is no sync or history-backfill switch. Server pairing, device management and **短信备份与归档** are in Settings. Sending a message or placing a call still requires a deliberate user action.
 
 ## Automated screenshot route
 

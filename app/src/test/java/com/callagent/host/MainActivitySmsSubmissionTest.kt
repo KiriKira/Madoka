@@ -143,6 +143,7 @@ class MainActivitySmsSubmissionTest {
             newController = secondController
             val newActivity = secondController.get()
             newActivity.findViewById<BottomNavigationView>(R.id.main_bottom_navigation).selectedItemId = R.id.tab_settings
+            newActivity.findViewById<View>(R.id.settings_section_server).performClick()
             assertTrue("new account UI should show its own server binding", allText(newActivity).any { it.contains(secondSession.apiBaseUrl) })
             assertTrue(readDatabase(app, secondDatabase) { db -> db.loadOutboundTasks().isEmpty() })
 

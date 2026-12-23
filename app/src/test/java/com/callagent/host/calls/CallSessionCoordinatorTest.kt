@@ -112,4 +112,18 @@ class CallSessionCoordinatorTest {
     private companion object {
         const val now = 1_800_000_000_000L
     }
+
+    /** scripts/paired-ui-fixture drives the call screen through these by reflection. */
+    @Test fun uiFixtureCanStillReachTheCoordinatorByReflection() {
+        val type = CallSessionCoordinator::class.java
+        val string = String::class.java
+        val long = Long::class.javaPrimitiveType!!
+        type.getMethod("beginOutbound", string, string)
+        type.getMethod("outboundAuthorized", string, long, long)
+        type.getMethod("registrationReady", string)
+        type.getMethod("connected", string)
+        type.getMethod("ended", string, string)
+        type.getMethod("clearTerminal", string)
+        type.getMethod("incomingInvite", IncomingInviteIdentity::class.java, CallAuthority::class.java, long)
+    }
 }

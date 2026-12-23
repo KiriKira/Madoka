@@ -66,11 +66,28 @@ class ContactDirectoryTest {
     fun savedNumbersMatchAcrossNationalAndInternationalForms() {
         val people = ContactDirectory.people(listOf(entry(1, "张三", "138 0013 8000", "+8613800138000")))
 
-        assertEquals("张三", ContactDirectory.nameFor(people, "+86 13800138000"))
-        assertEquals("张三", ContactDirectory.nameFor(people, "13800138000"))
-        assertNull(ContactDirectory.nameFor(people, "13900000000"))
-        assertNull(ContactDirectory.nameFor(people, "00"))
-        assertTrue(ContactDirectory.isSavedNumber(people, "138 0013 8000"))
-        assertFalse(ContactDirectory.isSavedNumber(people, "张三"))
+        val saved = SavedNumbers(people)
+        assertEquals("张三", saved.nameFor("+86 13800138000"))
+        assertEquals("张三", saved.nameFor("13800138000"))
+        assertNull(saved.nameFor("13900000000"))
+        assertNull(saved.nameFor("00"))
+        assertTrue(saved.has("138 0013 8000"))
+        assertFalse(saved.has("张三"))
+    }
+
+    /** The index answers what looking through everyone would. */
+    @Test
+    fun savedNumbersAgreeWithLookingThroughEveryone() {
+        val random = java.util.Random(7)
+        fun number() = buildString { repeat(3 + random.nextInt(10)) { append(random.nextInt(2)) } }
+        val people = ContactDirectory.people(List(300) { entry(it.toLong(), "P$it", number(), if (random.nextBoolean()) "+86${number()}" else null) })
+        val saved = SavedNumbers(people)
+        fun agree(a: String, b: String) = a == b || minOf(a.length, b.length) >= 7 && (a.endsWith(b) || b.endsWith(a))
+        repeat(2000) {
+            val wanted = if (random.nextBoolean()) number() else "86${number()}"
+            val expected = people.firstOrNull { person -> person.numbers.any { entry ->
+                listOfNotNull(entry.normalizedNumber, entry.number).any { agree(wanted, it.filter(Char::isDigit)) } } }?.name
+            assertEquals(wanted, expected, saved.nameFor(wanted))
+        }
     }
 }

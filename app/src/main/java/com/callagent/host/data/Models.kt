@@ -289,16 +289,16 @@ object SmsStatus {
     const val RECEIVED = "received"
 
     fun display(status: String): String = when (status) {
-        SUBMITTING -> "Submitting…"
-        QUEUED -> "Committed by server · queued for gateway"
-        ACCEPTED -> "Accepted by gateway"
-        DISPATCHING -> "Sending through mobile network"
-        SUBMITTED -> "Submitted to mobile network"
-        DELIVERED -> "Delivered (carrier receipt)"
-        FAILED -> "Failed"
-        EXPIRED -> "Expired before sending"
-        UNKNOWN -> "Result unknown · check this saved submission before trying again"
-        RECEIVED -> "Received"
+        SUBMITTING -> "正在提交…"
+        QUEUED -> "已提交，等待旧手机发送"
+        ACCEPTED -> "旧手机已接收"
+        DISPATCHING -> "正在发送"
+        SUBMITTED -> "已发送"
+        DELIVERED -> "已送达"
+        FAILED -> "发送失败"
+        EXPIRED -> "已过期，未发送"
+        UNKNOWN -> "结果未知，再次发送前请先查询状态"
+        RECEIVED -> "已收到"
         else -> status.replace('_', ' ')
     }
 }

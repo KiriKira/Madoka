@@ -41,7 +41,7 @@ class RetryEnvelopeTest {
     @Test
     fun newTaskKeyIsDistinctForASeparateUserSubmission() {
         assertNotEquals(newTaskKey(), newTaskKey())
-        assertTrue(SmsStatus.display(SmsStatus.UNKNOWN).contains("unknown", ignoreCase = true))
+        assertTrue(SmsStatus.display(SmsStatus.UNKNOWN).contains("未知"))
         assertNotEquals(SmsStatus.DELIVERED, SmsStatus.UNKNOWN)
     }
 

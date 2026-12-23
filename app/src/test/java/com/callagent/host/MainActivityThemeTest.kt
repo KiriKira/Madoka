@@ -25,6 +25,7 @@ import com.callagent.host.data.clientDatabaseName
 import com.callagent.host.ui.PairingFormViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -246,7 +247,7 @@ class MainActivityThemeTest {
             controller = activityController
             assertReceptionStatus(activityController.get(), null)
 
-            selectTab(activityController.get(), R.id.tab_settings)
+            openSettings(activityController.get(), R.id.settings_section_reception)
             var incomingToggle = activityController.get().findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.settings_incoming_calls)
             assertFalse("the setting must reflect the saved user-off choice", incomingToggle.isChecked)
             incomingToggle.performClick()
@@ -257,7 +258,7 @@ class MainActivityThemeTest {
             assertTrue(com.callagent.host.calls.CallPreferences(application).declinedByUser(session))
 
             activityController.recreate()
-            selectTab(activityController.get(), R.id.tab_settings)
+            assertNotNull("recreation stays on the settings page", activityController.get().findViewById<View>(R.id.settings_background_sync))
             incomingToggle = activityController.get().findViewById(R.id.settings_incoming_calls)
             assertFalse("recreation must preserve the user's disabled state", incomingToggle.isChecked)
             incomingToggle.performClick()
@@ -457,14 +458,15 @@ class MainActivityThemeTest {
         val entry = activity.findViewById<View>(R.id.sms_backup_archive_entry)
         assertTrue(descendants(entry).filterIsInstance<android.widget.TextView>().any { it.text.toString() == "短信备份与归档" })
         assertTrue("archive entry must remain reachable on paired and unpaired screens", entry.isEnabled && entry.isClickable)
+        val homeText = texts(activity)
+        assertFalse("normal settings must not expose an extra sync action", homeText.any { it == "立即同步" })
+        openSettings(activity, R.id.settings_section_permissions)
         assertTrue(activity.findViewById<View>(R.id.settings_auto_copy_codes) != null)
         assertTrue(activity.findViewById<View>(R.id.settings_notifications) != null)
         assertTrue(activity.findViewById<View>(R.id.settings_battery) != null)
         assertTrue(activity.findViewById<View>(R.id.settings_contacts) != null)
-        val settingsText = descendants(activity.findViewById<View>(android.R.id.content))
-            .filterIsInstance<android.widget.TextView>()
-            .map { it.text.toString() }
-        assertFalse("normal settings must not expose an extra sync action", settingsText.any { it == "立即同步" })
+        assertFalse("normal settings must not expose an extra sync action", texts(activity).any { it == "立即同步" })
+        activity.findViewById<View>(R.id.screen_back).performClick()
     }
 
     private fun chips(activity: MainActivity): List<Chip> {
@@ -513,6 +515,16 @@ class MainActivityThemeTest {
         val navigation = activity.findViewById<BottomNavigationView>(R.id.main_bottom_navigation)
         navigation.selectedItemId = itemId
     }
+
+    /** The settings home lists its pages; a click opens one. */
+    private fun openSettings(activity: MainActivity, sectionTile: Int) {
+        selectTab(activity, R.id.tab_phone)
+        selectTab(activity, R.id.tab_settings)
+        activity.findViewById<View>(sectionTile).performClick()
+    }
+
+    private fun texts(activity: MainActivity): List<String> =
+        descendants(rootView(activity)).filterIsInstance<android.widget.TextView>().map { it.text.toString() }.toList()
 
     private fun rootView(activity: MainActivity): View = activity.findViewById(android.R.id.content)
 
